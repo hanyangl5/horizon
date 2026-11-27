@@ -22,7 +22,7 @@ half TraceRTAO(float3 Origin, float3 N, uint2 Pixel, Texture2D<float2> BlueNoise
 [numthreads(16, 16, 1)]
 void main(uint3 Thread : SV_DispatchThreadID)
 {
-    RWTexture2D<float2> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float2> Output = ResourceDescriptorHeap[OutputUav];
     uint                Width;
     uint                Height;
     Output.GetDimensions(Width, Height);
@@ -31,22 +31,22 @@ void main(uint3 Thread : SV_DispatchThreadID)
         return;
     }
 
-    Texture2D<float>  Depth = ResourceDescriptorHeap[DepthIndex];
-    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalIndex];
+    Texture2D<float>  Depth = ResourceDescriptorHeap[DepthSrv];
+    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalSrv];
     uint2             SourceSize;
     Depth.GetDimensions(SourceSize.x, SourceSize.y);
     const int2 Source = RTSourcePixel(int2(Thread.xy), int2(Width, Height), int2(SourceSize));
     float      D = Depth.Load(int3(Source, 0));
-    if (D >= 1.0 || TlasIndex == INVALID_TEXTURE)
+    if (D >= 1.0 || TlasSrv == INVALID_TEXTURE)
     {
         Output[Thread.xy] = 1.0;
         return;
     }
 
-    StructuredBuffer<FrameData>         Frames = ResourceDescriptorHeap[FrameIndexBuffer];
-    StructuredBuffer<LightingFrameData> Lights = ResourceDescriptorHeap[LightingIndex];
-    RaytracingAccelerationStructure     Scene = ResourceDescriptorHeap[TlasIndex];
-    Texture2D<float2> BlueNoise = ResourceDescriptorHeap[BlueNoiseIndex];
+    StructuredBuffer<FrameData>         Frames = ResourceDescriptorHeap[FrameDataSrv];
+    StructuredBuffer<LightingFrameData> Lights = ResourceDescriptorHeap[LightingFrameSrv];
+    RaytracingAccelerationStructure     Scene = ResourceDescriptorHeap[TlasSrv];
+    Texture2D<float2> BlueNoise = ResourceDescriptorHeap[BlueNoiseSrv];
     uint2 Pixel = Thread.xy;
     float2 UV = (float2(Source) + 0.5) / float2(SourceSize);
     // Decode in float, like the deferred pass, so the shadow ray leaves along the shaded normal.
@@ -94,7 +94,7 @@ void main(uint3 Thread : SV_DispatchThreadID)
                 {
                     break;
                 }
-                ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
+                ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
                 GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Mesh.Material * sizeof(GpuMaterialData));
                 float Alpha = SampleRayTracingAlpha(Mesh, Material, Rq.CommittedPrimitiveIndex(), Rq.CommittedTriangleBarycentrics());
                 if (Alpha >= Material.AlphaCutoff)

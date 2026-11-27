@@ -19,8 +19,8 @@ struct GpuSkinningJob
 
 cbuffer RootConstant0
 {
-    uint JobsIndex;
-    uint PaletteIndex;
+    uint JobsSrv;
+    uint PaletteSrv;
 };
 
 float4x4 LoadJoint(ByteAddressBuffer Palette, uint Joint)
@@ -53,7 +53,7 @@ uint EncodeVertexNormal(float3 Normal)
 [numthreads(64, 1, 1)]
 void main(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
 {
-    ByteAddressBuffer    Jobs = ResourceDescriptorHeap[JobsIndex];
+    ByteAddressBuffer    Jobs = ResourceDescriptorHeap[JobsSrv];
     const GpuSkinningJob Job = Jobs.Load<GpuSkinningJob>(Group.y * sizeof(GpuSkinningJob));
     const uint           Vertex = Group.x * 64 + Thread.x;
     if (Vertex >= Job.VertexCount)
@@ -61,7 +61,7 @@ void main(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
         return;
     }
     const uint        Source = Job.FirstVertex + Vertex;
-    ByteAddressBuffer Palette = ResourceDescriptorHeap[PaletteIndex];
+    ByteAddressBuffer Palette = ResourceDescriptorHeap[PaletteSrv];
     ByteAddressBuffer Positions = ResourceDescriptorHeap[NonUniformResourceIndex(Job.Positions)];
     ByteAddressBuffer Normals = ResourceDescriptorHeap[NonUniformResourceIndex(Job.Normals)];
     ByteAddressBuffer Joints = ResourceDescriptorHeap[NonUniformResourceIndex(Job.Joints)];

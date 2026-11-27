@@ -2,10 +2,10 @@
 
 cbuffer RootConstant0
 {
-    uint  InputIndex;
-    uint  OutputIndex;
-    uint  SamplerIndex;
-    uint  AdaptedLuminanceIndex;
+    uint  InputSrv;
+    uint  OutputUav;
+    uint  LinearSampler;
+    uint  AdaptedLuminanceSrv;
     uint  Threshold;
     uint  AutoExposure;
     float Exposure;
@@ -15,10 +15,10 @@ cbuffer RootConstant0
 [numthreads(16, 16, 1)]
 void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 {
-    Texture2D<float4>   Input = ResourceDescriptorHeap[InputIndex];
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
-    Texture2D<float>    Adapted = ResourceDescriptorHeap[AdaptedLuminanceIndex];
-    SamplerState        ClampSampler = SamplerDescriptorHeap[SamplerIndex];
+    Texture2D<float4>   Input = ResourceDescriptorHeap[InputSrv];
+    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputUav];
+    Texture2D<float>    Adapted = ResourceDescriptorHeap[AdaptedLuminanceSrv];
+    SamplerState        ClampSampler = SamplerDescriptorHeap[LinearSampler];
     uint                Width;
     uint                Height;
     Output.GetDimensions(Width, Height);

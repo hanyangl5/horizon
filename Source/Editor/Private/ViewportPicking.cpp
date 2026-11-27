@@ -241,7 +241,7 @@ void ViewportPicking::Record(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz
         DrawIds(Cmd, Frame, View, Draws, Sampler, TransparentEnabled, Selected, SelectionMask, SelectionDepth, 0, 0);
         const struct
         {
-            uint32_t Mask, Sampler;
+            uint32_t MaskSrv, LinearSampler;
             float    JitterX, JitterY;
             uint32_t Mode, EncodeSRGB;
         } Constants = { SelectionMask.GetSrvIndex(),

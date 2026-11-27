@@ -8,7 +8,7 @@ static const float Kernel[3] = { 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0 };
 [numthreads(16, 16, 1)]
 void main(uint3 Thread : SV_DispatchThreadID)
 {
-    RWTexture2D<float2> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float2> Output = ResourceDescriptorHeap[OutputUav];
     uint                Width;
     uint                Height;
     Output.GetDimensions(Width, Height);
@@ -17,8 +17,8 @@ void main(uint3 Thread : SV_DispatchThreadID)
         return;
     }
 
-    Texture2D<float2> Input = ResourceDescriptorHeap[InputIndex];
-    Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthIndex];
+    Texture2D<float2> Input = ResourceDescriptorHeap[InputSrv];
+    Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthSrv];
     const int2        Size = int2(Width, Height);
     const int2        Pixel = int2(Thread.xy);
     uint2             SourceSize;
@@ -32,8 +32,8 @@ void main(uint3 Thread : SV_DispatchThreadID)
         return;
     }
 
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
-    Texture2D<float4>           Normals = ResourceDescriptorHeap[NormalIndex];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
+    Texture2D<float4>           Normals = ResourceDescriptorHeap[NormalSrv];
     const float4x4              InverseViewProjection = Frames[0].InverseViewProjection;
     const float3 Position =
         ReconstructWorldPosition((float2(Source) + 0.5) / float2(SourceSize), Depth, InverseViewProjection);

@@ -29,11 +29,11 @@ static_assert(offsetof(hz::RenderInstance, current) == 32 && offsetof(hz::Render
 
 struct GeometryBindingConstants
 {
-    uint32_t FrameIndex;
-    uint32_t InstancesIndex;
-    uint32_t MaterialsIndex;
-    uint32_t TexturesIndex;
-    uint32_t SamplerIndex;
+    uint32_t FrameDataSrv;
+    uint32_t InstancesSrv;
+    uint32_t MaterialsSrv;
+    uint32_t TexturesSrv;
+    uint32_t MaterialSampler;
 };
 static_assert(sizeof(GeometryBindingConstants) == 5 * sizeof(uint32_t));
 
@@ -93,11 +93,11 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
     Cmd.SetScissor(0, 0, Width, Height);
     Cmd.SetPipeline(Pipeline);
     const GeometryBindingConstants Binding = {
-        .FrameIndex = Frame.Index,
-        .InstancesIndex = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
-        .MaterialsIndex = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
-        .TexturesIndex = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
-        .SamplerIndex = Sampler.GetIndex(),
+        .FrameDataSrv = Frame.Index,
+        .InstancesSrv = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
+        .MaterialsSrv = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
+        .TexturesSrv = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
+        .MaterialSampler = Sampler.GetIndex(),
     };
     Cmd.SetRootConstants(Binding, GeometryBindingSlot);
 
@@ -674,8 +674,8 @@ RecordedFrame RenderPasses::Record()
     const hz::GpuSceneBuffers& SceneBuffers = GpuSceneData.GetBuffers();
     const hz::Span<uint32_t>   ActiveLights = Scene.GetActiveLights();
     LightingData.LocalLightCount = GpuSceneData.GetActiveLocalLightCount();
-    LightingData.LocalLightsIndex = LightingData.LocalLightCount ? SceneBuffers.localLights.GetSrvIndex() : UINT32_MAX;
-    LightingData.ActiveLocalLightsIndex = LightingData.LocalLightCount ? SceneBuffers.activeLocalLights.GetSrvIndex() : UINT32_MAX;
+    LightingData.LocalLightsSrv = LightingData.LocalLightCount ? SceneBuffers.localLights.GetSrvIndex() : UINT32_MAX;
+    LightingData.ActiveLocalLightsSrv = LightingData.LocalLightCount ? SceneBuffers.activeLocalLights.GetSrvIndex() : UINT32_MAX;
     const hz::GPUTexture* SkyEnvironment = &Environment->GetPrefiltered();
     const hz::GPUTexture* SkyIrradiance = &Environment->GetIrradiance();
     float                 ShadowConeRadius = 0.0f;
@@ -734,7 +734,7 @@ RecordedFrame RenderPasses::Record()
     ASSERT(LightFrame.IsValid());
     ++FrameNumber;
     GpuSceneData.Upload(Commands, Clustered ? Clusters->GetLightIndices() : hz::Span<uint32_t>{});
-    const hz::GPUBuffer* Masks = LightingData.ClusterLightingTileLightBitMasksIndex != UINT32_MAX ? &TileMasks : nullptr;
+    const hz::GPUBuffer* Masks = LightingData.ClusterLightingTileLightBitMasksSrv != UINT32_MAX ? &TileMasks : nullptr;
     hz::SetFrameGraphPassEnabled(Graph, LightMaskPass, Masks != nullptr);
     // Ray traced AO replaces the screen space term.
     hz::SetFrameGraphPassEnabled(Graph, GTAOGraphPass, GGTAO.GetBool() && !LightingData.RTAOEnabled);

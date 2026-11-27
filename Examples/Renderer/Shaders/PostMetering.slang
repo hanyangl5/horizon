@@ -3,8 +3,8 @@
 
 cbuffer RootConstant0
 {
-    uint SceneColorIndex;
-    uint HistogramIndex;
+    uint SceneColorSrv;
+    uint HistogramUav;
 };
 
 groupshared uint SharedHistogram[HistogramSize];
@@ -13,8 +13,8 @@ groupshared uint SharedHistogram[HistogramSize];
 [numthreads(64, 1, 1)]
 void CSMain(uint3 Group : SV_GroupID, uint Lane : SV_GroupIndex)
 {
-    Texture2D<float4> SceneColor = ResourceDescriptorHeap[SceneColorIndex];
-    RWTexture2D<uint> Histogram = ResourceDescriptorHeap[HistogramIndex];
+    Texture2D<float4> SceneColor = ResourceDescriptorHeap[SceneColorSrv];
+    RWTexture2D<uint> Histogram = ResourceDescriptorHeap[HistogramUav];
     uint Width, Height, Bins, Rows;
     SceneColor.GetDimensions(Width, Height);
     Histogram.GetDimensions(Bins, Rows);

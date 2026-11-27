@@ -8,17 +8,17 @@
 // Mirrors the RootConstant0 block of PostMetering.slang.
 struct PostMeteringConstants
 {
-    uint32_t SceneColorIndex;
-    uint32_t HistogramIndex;
+    uint32_t SceneColorSrv;
+    uint32_t HistogramUav;
 };
 static_assert(sizeof(PostMeteringConstants) == 2 * sizeof(uint32_t));
 
 struct PostBloomDownsampleConstants
 {
-    uint32_t InputIndex;
-    uint32_t OutputIndex;
-    uint32_t SamplerIndex;
-    uint32_t AdaptedLuminanceIndex;
+    uint32_t InputSrv;
+    uint32_t OutputUav;
+    uint32_t LinearSampler;
+    uint32_t AdaptedLuminanceSrv;
     uint32_t Threshold;
     uint32_t AutoExposure;
     float    Exposure;
@@ -26,28 +26,28 @@ struct PostBloomDownsampleConstants
 
 struct PostBloomUpsampleConstants
 {
-    uint32_t DownIndex;
-    uint32_t InputIndex;
-    uint32_t OutputIndex;
-    uint32_t SamplerIndex;
+    uint32_t DownSrv;
+    uint32_t InputSrv;
+    uint32_t OutputUav;
+    uint32_t LinearSampler;
 };
 
 // Mirrors the RootConstant0 block that every PostLuminance.slang entry point shares.
 struct PostLuminanceConstants
 {
-    uint32_t InputIndex;
-    uint32_t OutputIndex;
-    uint32_t PreviousIndex = 0;
+    uint32_t HistogramSrv;
+    uint32_t OutputUav;
+    uint32_t PreviousLuminanceSrv = 0;
     float    DeltaSeconds = 0.0f;
 };
 static_assert(sizeof(PostLuminanceConstants) == 3 * sizeof(uint32_t) + sizeof(float));
 
 struct PostToneConstants
 {
-    uint32_t SceneColorIndex;
-    uint32_t AdaptedLuminanceIndex;
-    uint32_t BloomIndex;
-    uint32_t SamplerIndex;
+    uint32_t SceneColorSrv;
+    uint32_t AdaptedLuminanceSrv;
+    uint32_t BloomSrv;
+    uint32_t LinearSampler;
     uint32_t ToneMapping;
     float    Exposure;
     float    BloomStrength;
@@ -125,8 +125,8 @@ void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& Scene
     ASSERT(SceneColor.IsValid() && RenderTarget.IsValid() && Targets.Adapted && Targets.PreviousAdapted);
     Commands.BeginGpuTimestamp("HDR");
     hz::DependencyList          MeteringDependencies;
-    const PostMeteringConstants Metering = { .SceneColorIndex = MeteringDependencies.Sample(&SceneColor),
-                                             .HistogramIndex = MeteringDependencies.Store(Targets.Histogram) };
+    const PostMeteringConstants Metering = { .SceneColorSrv = MeteringDependencies.Sample(&SceneColor),
+                                             .HistogramUav = MeteringDependencies.Store(Targets.Histogram) };
     Commands.SetPipeline(MeteringPipeline);
     Commands.SetRootConstants(Metering);
     Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1, MeteringDependencies.Get());
@@ -151,10 +151,10 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
     Commands.BeginGpuTimestamp("Bloom");
     Commands.SetPipeline(BloomDownsamplePipeline);
     PostBloomDownsampleConstants Downsample = {
-        .InputIndex = SceneColor.GetSrvIndex(),
-        .OutputIndex = BloomDown[0]->GetUavIndex(),
-        .SamplerIndex = Sampler.GetIndex(),
-        .AdaptedLuminanceIndex = Adapted.GetSrvIndex(),
+        .InputSrv = SceneColor.GetSrvIndex(),
+        .OutputUav = BloomDown[0]->GetUavIndex(),
+        .LinearSampler = Sampler.GetIndex(),
+        .AdaptedLuminanceSrv = Adapted.GetSrvIndex(),
         .Threshold = 1,
         .AutoExposure = Settings.ToneMapping != ToneMappingMode::None ? 1u : 0u,
         .Exposure = GExposure.GetFloat(),
@@ -166,8 +166,8 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
     Downsample.Threshold = 0;
     for (uint32_t Level = 1; Level < BloomLevels; ++Level)
     {
-        Downsample.InputIndex = BloomDown[Level - 1]->GetSrvIndex();
-        Downsample.OutputIndex = BloomDown[Level]->GetUavIndex();
+        Downsample.InputSrv = BloomDown[Level - 1]->GetSrvIndex();
+        Downsample.OutputUav = BloomDown[Level]->GetUavIndex();
         Commands.SetRootConstants(Downsample);
         const uint32_t Size = BloomLevelSize(BloomWidth, Level);
         Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1,
@@ -179,10 +179,10 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
     for (uint32_t Level = BloomLevels - 1; Level > 0;)
     {
         --Level;
-        const PostBloomUpsampleConstants Upsample = { .DownIndex = BloomDown[Level]->GetSrvIndex(),
-                                                      .InputIndex = Input->GetSrvIndex(),
-                                                      .OutputIndex = BloomUp[Level]->GetUavIndex(),
-                                                      .SamplerIndex = Sampler.GetIndex() };
+        const PostBloomUpsampleConstants Upsample = { .DownSrv = BloomDown[Level]->GetSrvIndex(),
+                                                      .InputSrv = Input->GetSrvIndex(),
+                                                      .OutputUav = BloomUp[Level]->GetUavIndex(),
+                                                      .LinearSampler = Sampler.GetIndex() };
         Commands.SetRootConstants(Upsample);
         const uint32_t Size = BloomLevelSize(BloomWidth, Level);
         Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1,
@@ -196,9 +196,9 @@ void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, c
 {
     hz::DependencyList           Dependencies;
     const PostLuminanceConstants Constants = {
-        .InputIndex = Dependencies.Sample(Targets.Histogram),
-        .OutputIndex = Dependencies.Store(Targets.Adapted),
-        .PreviousIndex = Dependencies.Sample(Targets.AdaptedValid ? Targets.PreviousAdapted : nullptr),
+        .HistogramSrv = Dependencies.Sample(Targets.Histogram),
+        .OutputUav = Dependencies.Store(Targets.Adapted),
+        .PreviousLuminanceSrv = Dependencies.Sample(Targets.AdaptedValid ? Targets.PreviousAdapted : nullptr),
         .DeltaSeconds = fmaxf(DeltaSeconds, 0.0f) * (GAdaptationSpeed.GetFloat() / 3.0f),
     };
     Commands.SetPipeline(AdaptationPipeline);
@@ -215,10 +215,10 @@ void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& Scene
     hz::DependencyList Dependencies;
     const hz::GPUTexture*   Bloom = GBloom.GetBool() ? Targets.BloomUp[0] : nullptr;
     const PostToneConstants Constants = {
-        .SceneColorIndex = Dependencies.Sample(&SceneColor),
-        .AdaptedLuminanceIndex = Dependencies.Sample(Targets.Adapted),
-        .BloomIndex = Dependencies.Sample(Bloom),
-        .SamplerIndex = Sampler.GetIndex(),
+        .SceneColorSrv = Dependencies.Sample(&SceneColor),
+        .AdaptedLuminanceSrv = Dependencies.Sample(Targets.Adapted),
+        .BloomSrv = Dependencies.Sample(Bloom),
+        .LinearSampler = Sampler.GetIndex(),
         .ToneMapping = (uint32_t)Settings.ToneMapping,
         .Exposure = GExposure.GetFloat(),
         .BloomStrength = GBloom.GetBool() && Bloom ? GBloomStrength.GetFloat() : 0.0f,

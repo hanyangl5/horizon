@@ -164,12 +164,12 @@ float3 AccumulateScreenLights(uint2 Pixel, float Near, LightingFrameData Frame, 
 {
     float3 Result = 0.0;
     // no local light in scene
-    if (Frame.ClusterLightingTileLightBitMasksIndex == INVALID_TEXTURE)
+    if (Frame.ClusterLightingTileLightBitMasksSrv == INVALID_TEXTURE)
         return Result;
-    ByteAddressBuffer Lights = ResourceDescriptorHeap[Frame.LocalLightsIndex];
-    ByteAddressBuffer Indices = ResourceDescriptorHeap[Frame.ActiveLocalLightsIndex];
-    ByteAddressBuffer ZBins = ResourceDescriptorHeap[Frame.ClusterLightingZBinsIndex];
-    ByteAddressBuffer Masks = ResourceDescriptorHeap[Frame.ClusterLightingTileLightBitMasksIndex];
+    ByteAddressBuffer Lights = ResourceDescriptorHeap[Frame.LocalLightsSrv];
+    ByteAddressBuffer Indices = ResourceDescriptorHeap[Frame.ActiveLocalLightsSrv];
+    ByteAddressBuffer ZBins = ResourceDescriptorHeap[Frame.ClusterLightingZBinsSrv];
+    ByteAddressBuffer Masks = ResourceDescriptorHeap[Frame.ClusterLightingTileLightBitMasksSrv];
     const uint2 LightRange = GetZBinLightRange(ZBins, Frame, Near, Position);
     if (LightRange.x > LightRange.y)
     {

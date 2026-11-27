@@ -6,21 +6,21 @@
 // Mirrors the RootConstant0 block of RTShadowAO.slang field for field.
 struct RTConstants
 {
-    uint32_t FrameIndexBuffer;
-    uint32_t LightingIndex;
-    uint32_t DrawsIndex;
-    uint32_t MaterialsIndex;
-    uint32_t TexturesIndex;
-    uint32_t SamplerIndex;
-    uint32_t TlasIndex;
-    uint32_t NormalIndex;
-    uint32_t DepthIndex;
-    uint32_t OutputIndex;
-    uint32_t BlueNoiseIndex;
-    uint32_t EnvironmentIndex;
-    uint32_t IrradianceIndex;
-    uint32_t BrdfIndex;
-    uint32_t EnvironmentSamplerIndex;
+    uint32_t FrameDataSrv;
+    uint32_t LightingFrameSrv;
+    uint32_t DrawsSrv;
+    uint32_t MaterialsSrv;
+    uint32_t TexturesSrv;
+    uint32_t MaterialSampler;
+    uint32_t TlasSrv;
+    uint32_t NormalSrv;
+    uint32_t DepthSrv;
+    uint32_t OutputUav;
+    uint32_t BlueNoiseSrv;
+    uint32_t EnvironmentSrv;
+    uint32_t IrradianceSrv;
+    uint32_t BrdfLutSrv;
+    uint32_t EnvironmentSampler;
     uint32_t ShadowsEnabled;
     uint32_t AoEnabled;
     uint32_t AoSamples;
@@ -123,23 +123,23 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     Commands.EndGpuTimestamp();
     const hz::GPUAccelerationStructure& TLAS = RayScene->GetSceneTLAS();
     const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
-    auto        Index = [](const hz::GPUTexture* Texture) { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
+    const auto GetTextureSrv = [](const hz::GPUTexture* Texture) { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
     RTConstants                         Constants = {
-                                .FrameIndexBuffer = Frame.Index,
-                                .LightingIndex = Lighting.LightingFrame.Index,
-                                .DrawsIndex = DrawData.GetSrvIndex(),
-                                .MaterialsIndex = View.GpuScene.GetBuffers().materials.GetSrvIndex(),
-                                .TexturesIndex = View.GpuScene.GetBuffers().textures.GetSrvIndex(),
-                                .SamplerIndex = MaterialSampler.GetIndex(),
-                                .TlasIndex = TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
-                                .NormalIndex = GBuffer.NormalMaterial->GetSrvIndex(),
-                                .DepthIndex = GBuffer.Depth->GetSrvIndex(),
-                                .OutputIndex = Result.GetUavIndex(),
-                                .BlueNoiseIndex = BlueNoise.GetSrvIndex(),
-                                .EnvironmentIndex = Index(Lighting.Environment),
-                                .IrradianceIndex = Index(Lighting.Irradiance),
-                                .BrdfIndex = Index(Lighting.BRDFLut),
-                                .EnvironmentSamplerIndex = Lighting.EnvironmentSampler ? Lighting.EnvironmentSampler->GetIndex() : UINT32_MAX,
+                                .FrameDataSrv = Frame.Index,
+                                .LightingFrameSrv = Lighting.LightingFrame.Index,
+                                .DrawsSrv = DrawData.GetSrvIndex(),
+                                .MaterialsSrv = View.GpuScene.GetBuffers().materials.GetSrvIndex(),
+                                .TexturesSrv = View.GpuScene.GetBuffers().textures.GetSrvIndex(),
+                                .MaterialSampler = MaterialSampler.GetIndex(),
+                                .TlasSrv = TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
+                                .NormalSrv = GBuffer.NormalMaterial->GetSrvIndex(),
+                                .DepthSrv = GBuffer.Depth->GetSrvIndex(),
+                                .OutputUav = Result.GetUavIndex(),
+                                .BlueNoiseSrv = BlueNoise.GetSrvIndex(),
+                                .EnvironmentSrv = GetTextureSrv(Lighting.Environment),
+                                .IrradianceSrv = GetTextureSrv(Lighting.Irradiance),
+                                .BrdfLutSrv = GetTextureSrv(Lighting.BRDFLut),
+                                .EnvironmentSampler = Lighting.EnvironmentSampler ? Lighting.EnvironmentSampler->GetIndex() : UINT32_MAX,
                                 .ShadowsEnabled = Current.Shadows,
                                 .AoEnabled = Current.AO,
                                 .AoSamples = TF_MAX(Settings.AOSamples, 1u),
@@ -165,10 +165,10 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     Denoiser->StoreDepthHistory(Commands, Frame, *GBuffer.Depth, *Targets.PreviousDepth);
 
     Commands.BeginGpuTimestamp("RT Reflection");
-    Constants.OutputIndex = Reflection.GetUavIndex();
+    Constants.OutputUav = Reflection.GetUavIndex();
     if (!Current.Reflections)
     {
-        Constants.TlasIndex = UINT32_MAX;
+        Constants.TlasSrv = UINT32_MAX;
     }
     Commands.SetPipeline(ReflectionPipeline);
     Commands.SetRootConstants(Constants);

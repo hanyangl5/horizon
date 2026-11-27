@@ -4,13 +4,13 @@
 #include "Material.slang"
 cbuffer RootConstant0
 {
-    uint FrameIndex;
-    uint DrawsIndex;
-    uint InstancesIndex;
-    uint MaterialsIndex;
-    uint FiltersIndex;
+    uint FrameDataSrv;
+    uint DrawsSrv;
+    uint InstancesSrv;
+    uint MaterialsSrv;
+    uint FiltersSrv;
     uint FilterCount;
-    uint StatisticsIndex;
+    uint StatisticsUav;
     uint DrawCount;
     uint CullingEnabled;
 };
@@ -22,7 +22,7 @@ struct DrawListFilter
     uint AlphaModes;
     uint RequiredTags;
     uint FrustumCull;
-    uint CommandsIndex;
+    uint CommandsUav;
 };
 
 struct AABB
@@ -128,7 +128,7 @@ bool IsAABBInFrustum(AABB Box, float4x4 Vp, float4x4 InverseVP)
 [numthreads(1, 1, 1)]
 void ClearStatistics()
 {
-    RWByteAddressBuffer Statistics = ResourceDescriptorHeap[StatisticsIndex];
+    RWByteAddressBuffer Statistics = ResourceDescriptorHeap[StatisticsUav];
     Statistics.Store4(0, uint4(0, 0, 0, 0));
 }
 
@@ -140,12 +140,12 @@ void CSMain(uint3 ID : SV_DispatchThreadID)
     {
         return;
     }
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
-    ByteAddressBuffer           Draws = ResourceDescriptorHeap[DrawsIndex];
-    ByteAddressBuffer           Instances = ResourceDescriptorHeap[InstancesIndex];
-    ByteAddressBuffer           Materials = ResourceDescriptorHeap[MaterialsIndex];
-    StructuredBuffer<DrawListFilter> Filters = ResourceDescriptorHeap[FiltersIndex];
-    RWByteAddressBuffer         Statistics = ResourceDescriptorHeap[StatisticsIndex];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
+    ByteAddressBuffer           Draws = ResourceDescriptorHeap[DrawsSrv];
+    ByteAddressBuffer           Instances = ResourceDescriptorHeap[InstancesSrv];
+    ByteAddressBuffer           Materials = ResourceDescriptorHeap[MaterialsSrv];
+    StructuredBuffer<DrawListFilter> Filters = ResourceDescriptorHeap[FiltersSrv];
+    RWByteAddressBuffer         Statistics = ResourceDescriptorHeap[StatisticsUav];
     uint4                       Object = Draws.Load4(ID.x * 48);
     uint                        IndexCount = Draws.Load(ID.x * 48 + 44);
     uint                        BoundsOffset = Object.x * 192 + 160;
@@ -158,7 +158,7 @@ void CSMain(uint3 ID : SV_DispatchThreadID)
     for (uint I = 0; I < FilterCount; ++I)
     {
         const DrawListFilter Filter = Filters[I];
-        RWByteAddressBuffer  Commands = ResourceDescriptorHeap[Filter.CommandsIndex];
+        RWByteAddressBuffer  Commands = ResourceDescriptorHeap[Filter.CommandsUav];
         const bool Selected = (Filter.AlphaModes & (1u << Object.w)) != 0 && (Tags & Filter.RequiredTags) == Filter.RequiredTags &&
                               (Filter.FrustumCull == 0 || Keep);
         Commands.Store(ID.x * 20, ID.x);

@@ -7,21 +7,21 @@
 
 cbuffer RootConstant0
 {
-    uint  FrameIndexBuffer;
-    uint  LightingIndex;
-    uint  DrawsIndex;
-    uint  MaterialsIndex;
-    uint  TexturesIndex;
-    uint  SamplerIndex;
-    uint  TlasIndex;
-    uint  NormalIndex;
-    uint  DepthIndex;
-    uint  OutputIndex;
-    uint  BlueNoiseIndex;
-    uint  EnvironmentIndex;
-    uint  IrradianceIndex;
-    uint  BrdfIndex;
-    uint  EnvironmentSamplerIndex;
+    uint  FrameDataSrv;
+    uint  LightingFrameSrv;
+    uint  DrawsSrv;
+    uint  MaterialsSrv;
+    uint  TexturesSrv;
+    uint  MaterialSampler;
+    uint  TlasSrv;
+    uint  NormalSrv;
+    uint  DepthSrv;
+    uint  OutputUav;
+    uint  BlueNoiseSrv;
+    uint  EnvironmentSrv;
+    uint  IrradianceSrv;
+    uint  BrdfLutSrv;
+    uint  EnvironmentSampler;
     uint  ShadowsEnabled;
     uint  AoEnabled;
     uint  AoSamples;
@@ -36,7 +36,7 @@ cbuffer RootConstant0
 
 GpuDrawData LoadRTDraw(uint Index)
 {
-    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsIndex];
+    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsSrv];
     uint Offset = Index * sizeof(GpuDrawData);
     uint4 Object = Draws.Load4(Offset);
     uint4 Buffers = Draws.Load4(Offset + sizeof(uint4));
@@ -99,7 +99,7 @@ float SampleRayTracingAlpha(GpuDrawData Mesh, GpuMaterialData Mat, uint Primitiv
     if (Mat.BaseColorTexture != INVALID_TEXTURE)
     {
         Texture2D<float4> Texture = ResourceDescriptorHeap[NonUniformResourceIndex(Mat.BaseColorTexture)];
-        SamplerState      Sampler = SamplerDescriptorHeap[SamplerIndex];
+        SamplerState      Sampler = SamplerDescriptorHeap[MaterialSampler];
         float2            UV = InterpolateRTUV(Mesh, LoadRTTriangle(Mesh, PrimitiveIndex), Barycentrics);
         Alpha *= Texture.SampleLevel(Sampler, UV, 0).a;
     }
@@ -144,7 +144,7 @@ float TraceRTShadow(RaytracingAccelerationStructure Scene, RayDesc Ray, bool Alp
             Rq.CommitNonOpaqueTriangleHit();
             continue;
         }
-        ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
+        ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
         GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Mesh.Material * sizeof(GpuMaterialData));
         if (SampleRayTracingAlpha(Mesh, Material, Rq.CandidatePrimitiveIndex(), Rq.CandidateTriangleBarycentrics()) >= Material.AlphaCutoff)
         {
@@ -157,10 +157,10 @@ float TraceRTShadow(RaytracingAccelerationStructure Scene, RayDesc Ray, bool Alp
 LightingBindings RTLightingBindings()
 {
     LightingBindings B;
-    B.ShadowMap = B.ShadowSampler = B.RtShadowAO = B.RtReflection = INVALID_TEXTURE;
-    B.Environment = EnvironmentIndex;
-    B.Irradiance = IrradianceIndex;
-    B.BrdfLut = BrdfIndex;
-    B.EnvironmentSampler = EnvironmentSamplerIndex;
+    B.ShadowMapSrv = B.ShadowSampler = B.RtShadowAOSrv = B.RtReflectionSrv = INVALID_TEXTURE;
+    B.EnvironmentSrv = EnvironmentSrv;
+    B.IrradianceSrv = IrradianceSrv;
+    B.BrdfLutSrv = BrdfLutSrv;
+    B.EnvironmentSampler = EnvironmentSampler;
     return B;
 }

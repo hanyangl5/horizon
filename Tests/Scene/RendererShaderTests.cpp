@@ -263,7 +263,7 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                                           { .AlphaModes = opaqueModes, .FrustumCull = 0 },
                                           { .AlphaModes = opaqueModes, .RequiredTags = 4 } };
     for (uint32_t i = 0; i < ListCount; ++i)
-        filters[i].CommandsIndex = outputs[i].GetUavIndex();
+        filters[i].CommandsUav = outputs[i].GetUavIndex();
     hz::GPUBuffer  filterBuffer = input(filters, sizeof(filters), sizeof(hz::DrawListFilter));
     hz::GPUBuffer  readback = context.CreateBuffer({ .Size = ListCount * 100 + 16,
                                                      .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
@@ -1296,9 +1296,9 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     const hz::GPUBuffer     offscreenBuffer = input(&offscreen, sizeof(offscreen)), active = input(&id, sizeof(id));
     const LightingFrameData offscreenFrame = { .LightDirection = Vector4(0, 0, 1, 1),
                                                .LightColor = Vector4(1, 0, 0, 1),
-                                               .LocalLightsIndex = offscreenBuffer.GetSrvIndex(),
+                                               .LocalLightsSrv = offscreenBuffer.GetSrvIndex(),
                                                .LocalLightCount = 1,
-                                               .ActiveLocalLightsIndex = active.GetSrvIndex() };
+                                               .ActiveLocalLightsSrv = active.GetSrvIndex() };
     ASSERT_TRUE(context.UpdateBuffer(light, 0, &offscreenFrame, sizeof(offscreenFrame)));
     hz::CommandList& bounce = context.AcquireCommandList();
     bounce.BeginRendering({ .colorAttachments = { { .pTexture = &normal,
@@ -1449,9 +1449,9 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     struct ShadowConstants
     {
-        uint32_t FrameIndexBuffer, LightingIndex, DrawsIndex, MaterialsIndex, TexturesIndex, SamplerIndex;
-        uint32_t TlasIndex, NormalIndex, DepthIndex, OutputIndex, BlueNoiseIndex;
-        uint32_t EnvironmentIndex = UINT32_MAX, IrradianceIndex = UINT32_MAX, BrdfIndex = UINT32_MAX, EnvironmentSamplerIndex = UINT32_MAX;
+        uint32_t FrameDataSrv, LightingFrameSrv, DrawsSrv, MaterialsSrv, TexturesSrv, MaterialSampler;
+        uint32_t TlasSrv, NormalSrv, DepthSrv, OutputUav, BlueNoiseSrv;
+        uint32_t EnvironmentSrv = UINT32_MAX, IrradianceSrv = UINT32_MAX, BrdfLutSrv = UINT32_MAX, EnvironmentSampler = UINT32_MAX;
         uint32_t ShadowsEnabled = 1, AoEnabled = 0, AoSamples = 1, FrameNumber = 0, AlphaTestMethod = 1, RetraceMaxDepth = 3;
         float    AoRadius = 2, ShadowRadius = 0;
     } constants = { frame.GetSrvIndex(),
@@ -1493,7 +1493,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
         Clear(Depth, { .r = 0.2f });
         Clear(noise, { .r = 0.5f, .g = 0.5f });
         Clear(alpha, { .a = scenario == 2 ? 0.75f : 0.25f });
-        constants.TlasIndex = scenario ? maskedTop.GetSrvIndex() : opaqueTop.GetSrvIndex();
+        constants.TlasSrv = scenario ? maskedTop.GetSrvIndex() : opaqueTop.GetSrvIndex();
         commands.SetPipeline(shadow);
         commands.SetRootConstant({ reinterpret_cast<const uint32_t*>(&constants), sizeof(constants) / 4 });
         commands.Dispatch(1, 1, 1,
@@ -1688,9 +1688,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
     glassIndices.insert(glassIndices.end(), glassOrder.begin(), glassOrder.end());
     const hz::GPUBuffer     glassBuffer = input(gpuLights, sizeof(gpuLights)),
                             glassIds = input(glassIndices.data(), uint32_t(glassIndices.size() * sizeof(uint32_t)));
-    glassFrame.LocalLightsIndex = glassBuffer.GetSrvIndex();
+    glassFrame.LocalLightsSrv = glassBuffer.GetSrvIndex();
     glassFrame.LocalLightCount = 2;
-    glassFrame.ActiveLocalLightsIndex = glassIds.GetSrvIndex();
+    glassFrame.ActiveLocalLightsSrv = glassIds.GetSrvIndex();
     const hz::GPUBuffer glassLighting = input(&glassFrame, sizeof(glassFrame), sizeof(glassFrame));
     for (uint32_t scenario = 0; scenario < 5; ++scenario)
     {
@@ -1977,9 +1977,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                                  .StartState = RESOURCE_STATE_SHADER_RESOURCE,
                                                                  .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW });
     ASSERT_TRUE(lightList.IsValid() && activeLightList.IsValid());
-    localFrame.LocalLightsIndex = lightList.GetSrvIndex();
+    localFrame.LocalLightsSrv = lightList.GetSrvIndex();
     localFrame.LocalLightCount = localCount;
-    localFrame.ActiveLocalLightsIndex = activeLightList.GetSrvIndex();
+    localFrame.ActiveLocalLightsSrv = activeLightList.GetSrvIndex();
     const hz::GPUBuffer localLighting = Upload(&localFrame, sizeof(localFrame));
     hz::CommandList& commands = context.AcquireCommandList();
     const auto       Clear = [&](const hz::GPUTexture& texture, float value)

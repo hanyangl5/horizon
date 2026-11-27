@@ -9,30 +9,31 @@ struct TransparencyConstants
     uint32_t InstanceIndex = 0;
     uint32_t MaterialIndex = 0;
     uint32_t MaterialId = 0;
-    uint32_t FrameIndex = UINT32_MAX;
-    uint32_t InstancesIndex = UINT32_MAX;
-    uint32_t MaterialsIndex = UINT32_MAX;
-    uint32_t TexturesIndex = UINT32_MAX;
-    uint32_t SamplerIndex = UINT32_MAX;
-    uint32_t PositionsIndex = UINT32_MAX;
-    uint32_t NormalsIndex = UINT32_MAX;
-    uint32_t TexcoordsIndex = UINT32_MAX;
-    uint32_t DrawsIndex = UINT32_MAX;
-    uint32_t OitHeadsIndex = UINT32_MAX;
-    uint32_t OitCounterIndex = UINT32_MAX;
-    uint32_t OitNodesIndex = UINT32_MAX;
+    uint32_t FrameDataSrv = UINT32_MAX;
+    uint32_t InstancesSrv = UINT32_MAX;
+    uint32_t MaterialsSrv = UINT32_MAX;
+    uint32_t TexturesSrv = UINT32_MAX;
+    uint32_t MaterialSampler = UINT32_MAX;
+    uint32_t PositionsSrv = UINT32_MAX;
+    uint32_t NormalsSrv = UINT32_MAX;
+    uint32_t TexcoordsSrv = UINT32_MAX;
+    uint32_t DrawsSrv = UINT32_MAX;
+    // Heads and nodes are UAVs during gather, SRVs during resolve.
+    uint32_t OitHeadsView = UINT32_MAX;
+    uint32_t OitCounterUav = UINT32_MAX;
+    uint32_t OitNodesView = UINT32_MAX;
     uint32_t OitMaxNodes = 0;
-    uint32_t LightingFrameIndex = UINT32_MAX;
-    uint32_t ShadowMapIndex = UINT32_MAX;
-    uint32_t ShadowSamplerIndex = UINT32_MAX;
-    uint32_t EnvironmentIndex = UINT32_MAX;
-    uint32_t IrradianceIndex = UINT32_MAX;
-    uint32_t BrdfLutIndex = UINT32_MAX;
-    uint32_t EnvironmentSamplerIndex = UINT32_MAX;
-    uint32_t OitOpaqueIndex = UINT32_MAX;
+    uint32_t LightingFrameSrv = UINT32_MAX;
+    uint32_t ShadowMapSrv = UINT32_MAX;
+    uint32_t ShadowSampler = UINT32_MAX;
+    uint32_t EnvironmentSrv = UINT32_MAX;
+    uint32_t IrradianceSrv = UINT32_MAX;
+    uint32_t BrdfLutSrv = UINT32_MAX;
+    uint32_t EnvironmentSampler = UINT32_MAX;
+    uint32_t OitOpaqueSrv = UINT32_MAX;
     float    OitOpacityBoost = 0;
     uint32_t OitShowHeatmap = 0;
-    uint32_t OitOutputIndex = UINT32_MAX;
+    uint32_t OitOutputUav = UINT32_MAX;
     float    OitTime = 0;
 };
 static_assert(sizeof(TransparencyConstants) == 28 * sizeof(uint32_t));
@@ -71,12 +72,12 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
     const uint32_t        Width = Color.GetWidth();
     const uint32_t        Height = Color.GetHeight();
     const uint32_t        MaxNodes = (uint32_t)(Nodes.GetSize() / NodeBytes);
-    TransparencyConstants Constants = { .FrameIndex = Frame.Index,
-                                        .OitHeadsIndex = Heads.GetUavIndex(),
-                                        .OitCounterIndex = Counters.GetUavIndex(),
-                                        .OitNodesIndex = Nodes.GetUavIndex(),
+    TransparencyConstants Constants = { .FrameDataSrv = Frame.Index,
+                                        .OitHeadsView = Heads.GetUavIndex(),
+                                        .OitCounterUav = Counters.GetUavIndex(),
+                                        .OitNodesView = Nodes.GetUavIndex(),
                                         .OitMaxNodes = MaxNodes,
-                                        .LightingFrameIndex = Lighting.LightingFrame.Index };
+                                        .LightingFrameSrv = Lighting.LightingFrame.Index };
     Commands.BeginGpuTimestamp("OIT");
     Commands.SetPipeline(ClearPipeline);
     Commands.SetRootConstants(Constants);
@@ -129,27 +130,27 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
         Commands.SetScissor(0, 0, Width, Height);
         Commands.SetPipeline(GatherPipeline);
         const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
-        Constants.InstancesIndex = Gpu.instances.GetSrvIndex();
-        Constants.MaterialsIndex = Gpu.materials.GetSrvIndex();
-        Constants.TexturesIndex = Gpu.textures.GetSrvIndex();
-        Constants.SamplerIndex = SurfaceSampler.GetIndex();
-        Constants.DrawsIndex = Draws.GetDrawData(Backing).GetSrvIndex();
-        Constants.ShadowMapIndex = Lighting.ShadowMap ? Lighting.ShadowMap->GetSrvIndex() : UINT32_MAX;
-        Constants.ShadowSamplerIndex = Lighting.ShadowSampler ? Lighting.ShadowSampler->GetIndex() : UINT32_MAX;
-        Constants.EnvironmentIndex = Lighting.Environment ? Lighting.Environment->GetSrvIndex() : UINT32_MAX;
-        Constants.IrradianceIndex = Lighting.Irradiance ? Lighting.Irradiance->GetSrvIndex() : UINT32_MAX;
-        Constants.BrdfLutIndex = Lighting.BRDFLut ? Lighting.BRDFLut->GetSrvIndex() : UINT32_MAX;
-        Constants.EnvironmentSamplerIndex = Lighting.EnvironmentSampler->GetIndex();
+        Constants.InstancesSrv = Gpu.instances.GetSrvIndex();
+        Constants.MaterialsSrv = Gpu.materials.GetSrvIndex();
+        Constants.TexturesSrv = Gpu.textures.GetSrvIndex();
+        Constants.MaterialSampler = SurfaceSampler.GetIndex();
+        Constants.DrawsSrv = Draws.GetDrawData(Backing).GetSrvIndex();
+        Constants.ShadowMapSrv = Lighting.ShadowMap ? Lighting.ShadowMap->GetSrvIndex() : UINT32_MAX;
+        Constants.ShadowSampler = Lighting.ShadowSampler ? Lighting.ShadowSampler->GetIndex() : UINT32_MAX;
+        Constants.EnvironmentSrv = Lighting.Environment ? Lighting.Environment->GetSrvIndex() : UINT32_MAX;
+        Constants.IrradianceSrv = Lighting.Irradiance ? Lighting.Irradiance->GetSrvIndex() : UINT32_MAX;
+        Constants.BrdfLutSrv = Lighting.BRDFLut ? Lighting.BRDFLut->GetSrvIndex() : UINT32_MAX;
+        Constants.EnvironmentSampler = Lighting.EnvironmentSampler->GetIndex();
         Commands.SetRootConstants(Constants);
         Commands.DrawIndirect(Indirect, 0, Draws.GetCount(Backing));
         Commands.EndRendering();
     }
-    Constants.OitHeadsIndex = Heads.GetSrvIndex();
-    Constants.OitNodesIndex = Nodes.GetSrvIndex();
-    Constants.OitOpaqueIndex = OpaqueColor.GetSrvIndex();
+    Constants.OitHeadsView = Heads.GetSrvIndex();
+    Constants.OitNodesView = Nodes.GetSrvIndex();
+    Constants.OitOpaqueSrv = OpaqueColor.GetSrvIndex();
     Constants.OitOpacityBoost = OpacityBoost;
     Constants.OitShowHeatmap = ShowHeatmap ? 1u : 0u;
-    Constants.OitOutputIndex = Color.GetUavIndex();
+    Constants.OitOutputUav = Color.GetUavIndex();
     Constants.OitTime = float(double(GetUSec(true)) * 1e-6);
     Commands.SetPipeline(ResolvePipeline);
     Commands.SetRootConstants(Constants);

@@ -51,11 +51,11 @@ struct ShadowBindingConstants
     uint32_t InstanceIndex = 0;
     uint32_t MaterialIndex = 0;
     uint32_t MaterialId = 0;
-    uint32_t FrameIndex;
-    uint32_t InstancesIndex;
-    uint32_t MaterialsIndex;
-    uint32_t TexturesIndex;
-    uint32_t SamplerIndex;
+    uint32_t FrameDataSrv;
+    uint32_t InstancesSrv;
+    uint32_t MaterialsSrv;
+    uint32_t TexturesSrv;
+    uint32_t MaterialSampler;
 };
 static_assert(sizeof(ShadowBindingConstants) == 8 * sizeof(uint32_t));
 
@@ -135,11 +135,11 @@ void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, co
     Commands.SetScissor(0, 0, Resolution, Resolution);
     const hz::GpuSceneBuffers&   Gpu = View.GpuScene.GetBuffers();
     const ShadowBindingConstants Binding = {
-        .FrameIndex = ShadowFrames[Backing].GetSrvIndex(),
-        .InstancesIndex = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
-        .MaterialsIndex = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
-        .TexturesIndex = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
-        .SamplerIndex = SurfaceSampler.GetIndex(),
+        .FrameDataSrv = ShadowFrames[Backing].GetSrvIndex(),
+        .InstancesSrv = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
+        .MaterialsSrv = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
+        .TexturesSrv = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
+        .MaterialSampler = SurfaceSampler.GetIndex(),
     };
     Commands.SetRootConstants(Binding);
     Commands.SetRootConstant({ Draws.GetDrawData(Backing).GetSrvIndex() }, GeometryDrawSlot);

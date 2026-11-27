@@ -192,7 +192,7 @@ void GpuDrawList::Prepare(const SceneView& View)
         for (uint32_t List = 0; List < ListCount; ++List)
         {
             Uploaded[List] = Filters[List];
-            Uploaded[List].CommandsIndex = CurrentFrame.Lists[List].GetUavIndex();
+            Uploaded[List].CommandsUav = CurrentFrame.Lists[List].GetUavIndex();
         }
         const bool Written = Context.UpdateBuffer(CurrentFrame.Filters, 0, Uploaded, sizeof(Uploaded));
         ASSERT(Written);

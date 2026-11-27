@@ -6,21 +6,21 @@
 
 cbuffer RootConstant0
 {
-    uint FrameIndex;
-    uint LightingFrameIndex;
-    uint EmissiveIndex;
-    uint NormalMaterialIndex;
-    uint BaseColorMetallicIndex;
-    uint DepthIndex;
-    uint ShadowMapIndex;
-    uint ShadowSamplerIndex;
-    uint EnvironmentIndex;
-    uint IrradianceIndex;
-    uint BrdfLutIndex;
-    uint EnvironmentSamplerIndex;
-    uint RtShadowAOIndex;
-    uint RtReflectionIndex;
-    uint GTAOIndex;
+    uint FrameDataSrv;
+    uint LightingFrameSrv;
+    uint EmissiveSrv;
+    uint NormalMaterialSrv;
+    uint BaseColorMetallicSrv;
+    uint DepthSrv;
+    uint ShadowMapSrv;
+    uint ShadowSampler;
+    uint EnvironmentSrv;
+    uint IrradianceSrv;
+    uint BrdfLutSrv;
+    uint EnvironmentSampler;
+    uint RtShadowAOSrv;
+    uint RtReflectionSrv;
+    uint GTAOSrv;
 };
 struct PSInput
 {
@@ -46,8 +46,8 @@ FGBufferData DecodeGBufferData(float4 NormalMaterial, float4 BaseColorMetallic)
 
 FGBufferData GetGBufferDataUint(uint2 PixelPos)
 {
-    Texture2D<float4> NormalMaterial = ResourceDescriptorHeap[NormalMaterialIndex];
-    Texture2D<float4> BaseColorMetallic = ResourceDescriptorHeap[BaseColorMetallicIndex];
+    Texture2D<float4> NormalMaterial = ResourceDescriptorHeap[NormalMaterialSrv];
+    Texture2D<float4> BaseColorMetallic = ResourceDescriptorHeap[BaseColorMetallicSrv];
     const int3        Texel = int3(PixelPos, 0);
     return DecodeGBufferData(NormalMaterial.Load(Texel), BaseColorMetallic.Load(Texel));
 }
@@ -101,8 +101,8 @@ RTUpsample UpsampleRT(int2 Pixel, int2 Size, int2 LowSize, float ViewDistance, T
 float4 PSMain(PSInput Input): SV_Target0
 {
     const int3        Pixel = int3(int2(Input.Position.xy), 0);
-    Texture2D<float4> Emissive = ResourceDescriptorHeap[EmissiveIndex];
-    Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthIndex];
+    Texture2D<float4> Emissive = ResourceDescriptorHeap[EmissiveSrv];
+    Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthSrv];
     half3             Scene = half3(Emissive.Load(Pixel).rgb);
     float             Depth = DepthTexture.Load(Pixel);
     // The depth target clears to 1.0 and the projection maps the far plane there, so only the cleared
@@ -112,28 +112,28 @@ float4 PSMain(PSInput Input): SV_Target0
         return float4(float3(Scene), 1.0);
     }
 
-    StructuredBuffer<FrameData>         Frame = ResourceDescriptorHeap[FrameIndex];
-    StructuredBuffer<LightingFrameData> LightBuffer = ResourceDescriptorHeap[LightingFrameIndex];
+    StructuredBuffer<FrameData>         Frame = ResourceDescriptorHeap[FrameDataSrv];
+    StructuredBuffer<LightingFrameData> LightBuffer = ResourceDescriptorHeap[LightingFrameSrv];
     LightingFrameData                   Light = LightBuffer[0];
     const FGBufferData                  GBuffer = GetGBufferDataUint(uint2(Pixel.xy));
     const float3                        WorldPos = ReconstructWorldPosition(Input.Uv, Depth, Frame[0].InverseViewProjection);
     int2             Size;
     DepthTexture.GetDimensions(Size.x, Size.y);
     RTUpsample Upsample;
-    if (RtShadowAOIndex != INVALID_TEXTURE || RtReflectionIndex != INVALID_TEXTURE)
+    if (RtShadowAOSrv != INVALID_TEXTURE || RtReflectionSrv != INVALID_TEXTURE)
     {
-        Texture2D<float4> Traced = ResourceDescriptorHeap[RtShadowAOIndex != INVALID_TEXTURE ? RtShadowAOIndex : RtReflectionIndex];
+        Texture2D<float4> Traced = ResourceDescriptorHeap[RtShadowAOSrv != INVALID_TEXTURE ? RtShadowAOSrv : RtReflectionSrv];
         int2              LowSize;
         Traced.GetDimensions(LowSize.x, LowSize.y);
         Upsample = UpsampleRT(Pixel.xy, Size, LowSize, length(WorldPos - Frame[0].Eye.xyz), DepthTexture, Frame[0]);
     }
-    LightingBindings Bindings = { ShadowMapIndex, ShadowSamplerIndex,      EnvironmentIndex, IrradianceIndex,
-                                  BrdfLutIndex,   EnvironmentSamplerIndex, RtShadowAOIndex,  RtReflectionIndex };
+    LightingBindings Bindings = { ShadowMapSrv, ShadowSampler,      EnvironmentSrv, IrradianceSrv,
+                                  BrdfLutSrv,   EnvironmentSampler, RtShadowAOSrv,  RtReflectionSrv };
     float            Visibility = 1.0;
     float            AO = 1.0;
-    if (RtShadowAOIndex != INVALID_TEXTURE)
+    if (RtShadowAOSrv != INVALID_TEXTURE)
     {
-        Texture2D<float2> Traced = ResourceDescriptorHeap[RtShadowAOIndex];
+        Texture2D<float2> Traced = ResourceDescriptorHeap[RtShadowAOSrv];
         float2            RtData = 0.0;
         for (int I = 0; I < 4; ++I)
         {
@@ -156,18 +156,18 @@ float4 PSMain(PSInput Input): SV_Target0
     {
         Visibility = ShadowVisibility(WorldPos, Light, Bindings);
     }
-    if (GTAOIndex != INVALID_TEXTURE)
+    if (GTAOSrv != INVALID_TEXTURE)
     {
-        Texture2D<float4> Occlusion = ResourceDescriptorHeap[GTAOIndex];
+        Texture2D<float4> Occlusion = ResourceDescriptorHeap[GTAOSrv];
         AO *= Occlusion.Load(Pixel).r;
     }
 
     const float3 V = normalize(Frame[0].Eye.xyz - WorldPos);
     FIndirectLighting Indirect = EvaluateIndirectLighting(GBuffer.DiffuseColor, GBuffer.SpecularColor, GBuffer.Roughness, GBuffer.WorldNormal, V,
                                                            AO, Light, Bindings, true);
-    if (RtReflectionIndex != INVALID_TEXTURE && GBuffer.Roughness < RTReflectionMaxRoughness)
+    if (RtReflectionSrv != INVALID_TEXTURE && GBuffer.Roughness < RTReflectionMaxRoughness)
     {
-        Texture2D<float4> Reflection = ResourceDescriptorHeap[RtReflectionIndex];
+        Texture2D<float4> Reflection = ResourceDescriptorHeap[RtReflectionSrv];
         float3            Reflected = 0.0;
         for (int I = 0; I < 4; ++I)
         {

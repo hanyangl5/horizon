@@ -4,7 +4,7 @@
 [numthreads(16, 16, 1)]
 void main(uint3 Thread : SV_DispatchThreadID)
 {
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputUav];
     uint2 Extent;
     Output.GetDimensions(Extent.x, Extent.y);
     if (any(Thread.xy >= Extent))
@@ -12,10 +12,10 @@ void main(uint3 Thread : SV_DispatchThreadID)
         return;
     }
 
-    Texture2D<float4> Signal = ResourceDescriptorHeap[InputIndex];
-    Texture2D<float> Depth = ResourceDescriptorHeap[DepthIndex];
-    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalIndex];
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    Texture2D<float4> Signal = ResourceDescriptorHeap[InputSrv];
+    Texture2D<float> Depth = ResourceDescriptorHeap[DepthSrv];
+    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalSrv];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
     const int2 Size = int2(Extent);
     const int2 Pixel = int2(Thread.xy);
     uint2 SourceSize;

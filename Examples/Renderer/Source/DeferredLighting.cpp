@@ -2,7 +2,7 @@
 #include "DeferredLighting.h"
 #include "Profiler/IProfiler.h"
 
-static uint32_t LightingSamplerIndex(const hz::GPUSampler* Sampler)
+static uint32_t GetSamplerBinding(const hz::GPUSampler* Sampler)
 {
     return Sampler && Sampler->IsValid() ? Sampler->GetIndex() : UINT32_MAX;
 }
@@ -10,21 +10,21 @@ static uint32_t LightingSamplerIndex(const hz::GPUSampler* Sampler)
 // Mirrors the RootConstant0 block of DeferredLighting.slang field for field.
 struct DeferredLightingConstants
 {
-    uint32_t FrameIndex;
-    uint32_t LightingFrameIndex;
-    uint32_t EmissiveIndex;
-    uint32_t NormalMaterialIndex;
-    uint32_t BaseColorMetallicIndex;
-    uint32_t DepthIndex;
-    uint32_t ShadowMapIndex;
-    uint32_t ShadowSamplerIndex;
-    uint32_t EnvironmentIndex;
-    uint32_t IrradianceIndex;
-    uint32_t BrdfLutIndex;
-    uint32_t EnvironmentSamplerIndex;
-    uint32_t RtShadowAOIndex;
-    uint32_t RtReflectionIndex;
-    uint32_t GTAOIndex;
+    uint32_t FrameDataSrv;
+    uint32_t LightingFrameSrv;
+    uint32_t EmissiveSrv;
+    uint32_t NormalMaterialSrv;
+    uint32_t BaseColorMetallicSrv;
+    uint32_t DepthSrv;
+    uint32_t ShadowMapSrv;
+    uint32_t ShadowSampler;
+    uint32_t EnvironmentSrv;
+    uint32_t IrradianceSrv;
+    uint32_t BrdfLutSrv;
+    uint32_t EnvironmentSampler;
+    uint32_t RtShadowAOSrv;
+    uint32_t RtReflectionSrv;
+    uint32_t GTAOSrv;
 };
 static_assert(sizeof(DeferredLightingConstants) == 15 * sizeof(uint32_t));
 
@@ -49,21 +49,21 @@ void DeferredLighting::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     Dependencies.Read(Resources.ActiveLocalLights);
     Dependencies.Read(Resources.TileLightBitMasks);
     const DeferredLightingConstants Constants = {
-        .FrameIndex = Dependencies.Read(Frame),
-        .LightingFrameIndex = Dependencies.Read(Resources.LightingFrame),
-        .EmissiveIndex = Dependencies.Sample(GBuffer.Emissive),
-        .NormalMaterialIndex = Dependencies.Sample(GBuffer.NormalMaterial),
-        .BaseColorMetallicIndex = Dependencies.Sample(GBuffer.BaseColorMetallic),
-        .DepthIndex = Dependencies.Sample(GBuffer.Depth),
-        .ShadowMapIndex = Dependencies.Sample(Resources.ShadowMap),
-        .ShadowSamplerIndex = LightingSamplerIndex(Resources.ShadowSampler),
-        .EnvironmentIndex = Dependencies.Sample(Resources.Environment),
-        .IrradianceIndex = Dependencies.Sample(Resources.Irradiance),
-        .BrdfLutIndex = Dependencies.Sample(Resources.BRDFLut),
-        .EnvironmentSamplerIndex = LightingSamplerIndex(Resources.EnvironmentSampler),
-        .RtShadowAOIndex = Dependencies.Sample(Resources.RTShadowAO),
-        .RtReflectionIndex = Dependencies.Sample(Resources.RTReflection),
-        .GTAOIndex = Dependencies.Sample(Resources.GTAO),
+        .FrameDataSrv = Dependencies.Read(Frame),
+        .LightingFrameSrv = Dependencies.Read(Resources.LightingFrame),
+        .EmissiveSrv = Dependencies.Sample(GBuffer.Emissive),
+        .NormalMaterialSrv = Dependencies.Sample(GBuffer.NormalMaterial),
+        .BaseColorMetallicSrv = Dependencies.Sample(GBuffer.BaseColorMetallic),
+        .DepthSrv = Dependencies.Sample(GBuffer.Depth),
+        .ShadowMapSrv = Dependencies.Sample(Resources.ShadowMap),
+        .ShadowSampler = GetSamplerBinding(Resources.ShadowSampler),
+        .EnvironmentSrv = Dependencies.Sample(Resources.Environment),
+        .IrradianceSrv = Dependencies.Sample(Resources.Irradiance),
+        .BrdfLutSrv = Dependencies.Sample(Resources.BRDFLut),
+        .EnvironmentSampler = GetSamplerBinding(Resources.EnvironmentSampler),
+        .RtShadowAOSrv = Dependencies.Sample(Resources.RTShadowAO),
+        .RtReflectionSrv = Dependencies.Sample(Resources.RTReflection),
+        .GTAOSrv = Dependencies.Sample(Resources.GTAO),
     };
     Commands.BeginGpuTimestamp("DeferredLighting");
     // Keep graphics state active during GBV attachment-transition checks after DXR.

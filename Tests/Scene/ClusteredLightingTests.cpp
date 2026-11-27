@@ -98,7 +98,7 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingFallsBackOnlyAboveVisibleLightLimi
     const hz::Span<hz::RenderLight> lightSpan(lights.data(), count);
     hz::GPUBuffer masks = context.CreateBuffer(ClusteredLighting::GetTileMaskDesc().Resolve(camera.Width, camera.Height));
     ASSERT_TRUE(clusters.Prepare(frame, uploadArena, masks, lightSpan, { active.data(), 1 }, camera));
-    ASSERT_EQ(frame.ClusterLightingTileLightBitMasksIndex, masks.GetSrvIndex());
+    ASSERT_EQ(frame.ClusterLightingTileLightBitMasksSrv, masks.GetSrvIndex());
     constexpr uint32_t maxBitMasks = (ClusteredLighting::MaxClusteredLights + LIGHTS_PER_BITMASK - 1) / LIGHTS_PER_BITMASK;
     EXPECT_GE(masks.GetSize(), maxBitMasks * sizeof(uint32_t));
     EXPECT_EQ(clusters.GetLightIndices().Count, 1u);
@@ -113,12 +113,12 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingFallsBackOnlyAboveVisibleLightLimi
     lights.back().InfluenceRadius = 20;
     EXPECT_FLOAT_EQ(lights.back().InfluenceRadius, 20.0f);
     EXPECT_FALSE(clusters.Prepare(frame, uploadArena, masks, lightSpan, { active.data(), count }, camera));
-    EXPECT_EQ(frame.ClusterLightingZBinsIndex, UINT32_MAX);
-    EXPECT_EQ(frame.ClusterLightingTileLightBitMasksIndex, UINT32_MAX);
+    EXPECT_EQ(frame.ClusterLightingZBinsSrv, UINT32_MAX);
+    EXPECT_EQ(frame.ClusterLightingTileLightBitMasksSrv, UINT32_MAX);
     EXPECT_EQ(clusters.GetLightIndices().Count, 0u);
     ASSERT_TRUE(clusters.Prepare(frame, uploadArena, masks, lightSpan, {}, camera));
-    EXPECT_EQ(frame.ClusterLightingZBinsIndex, uploadArena.GetBuffer().GetSrvIndex());
-    EXPECT_EQ(frame.ClusterLightingTileLightBitMasksIndex, UINT32_MAX);
+    EXPECT_EQ(frame.ClusterLightingZBinsSrv, uploadArena.GetBuffer().GetSrvIndex());
+    EXPECT_EQ(frame.ClusterLightingTileLightBitMasksSrv, UINT32_MAX);
     EXPECT_EQ(clusters.GetLightIndices().Count, 0u);
 }
 
@@ -214,7 +214,7 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
         ASSERT_TRUE(clusters.Prepare(frame, uploadArena, masks, lights, { active + first, count }, camera));
         const hz::Span<uint32_t> sorted = clusters.GetLightIndices();
         ASSERT_EQ(sorted.Count, counts[step] + (secondBatch ? 0u : 1u));
-        ASSERT_EQ(frame.ClusterLightingTileLightBitMasksIndex, masks.GetSrvIndex());
+        ASSERT_EQ(frame.ClusterLightingTileLightBitMasksSrv, masks.GetSrvIndex());
         std::vector<uint32_t> indices;
         for (uint32_t i = first; i < first + count; ++i)
         {
@@ -226,9 +226,9 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
         const uint32_t localCount = uint32_t(indices.size());
         indices.insert(indices.end(), sorted.begin(), sorted.end());
         const hz::GPUBuffer activeList = upload(indices.data(), uint32_t(indices.size() * sizeof(uint32_t)), 0);
-        frame.LocalLightsIndex = lightBuffer.GetSrvIndex();
+        frame.LocalLightsSrv = lightBuffer.GetSrvIndex();
         frame.LocalLightCount = localCount;
-        frame.ActiveLocalLightsIndex = activeList.GetSrvIndex();
+        frame.ActiveLocalLightsSrv = activeList.GetSrvIndex();
         const hz::GPUBuffer lighting = upload(&frame, sizeof(frame), sizeof(frame));
         hz::CommandList&    commands = context.AcquireCommandList();
         clusters.BuildLightTileMasks(commands, camera, masks, lightBuffer, activeList, localCount);

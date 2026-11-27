@@ -4,19 +4,19 @@
 // Mirrors the RootConstant0 block of FrustumCulling.slang field for field.
 struct CullingConstants
 {
-    uint32_t FrameIndex;
-    uint32_t DrawsIndex;
-    uint32_t InstancesIndex;
-    uint32_t MaterialsIndex;
-    uint32_t FiltersIndex;
+    uint32_t FrameDataSrv;
+    uint32_t DrawsSrv;
+    uint32_t InstancesSrv;
+    uint32_t MaterialsSrv;
+    uint32_t FiltersSrv;
     uint32_t FilterCount;
-    uint32_t StatisticsIndex;
+    uint32_t StatisticsUav;
     uint32_t DrawCount;
     uint32_t CullingEnabled;
 };
 static_assert(sizeof(CullingConstants) == 9 * sizeof(uint32_t));
-// Offset of statisticsIndex, which ClearStatistics reads on its own.
-constexpr uint32_t CullingStatisticsSlot = offsetof(CullingConstants, StatisticsIndex) / sizeof(uint32_t);
+// Offset of StatisticsUav, which ClearStatistics reads on its own.
+constexpr uint32_t CullingStatisticsSlot = offsetof(CullingConstants, StatisticsUav) / sizeof(uint32_t);
 
 FrustumCulling::FrustumCulling(hz::RenderContext& Context)
 {
@@ -61,13 +61,13 @@ void FrustumCulling::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, con
     const uint32_t             ListCount = Draws.GetListCount();
     Commands.BeginGpuTimestamp("GPU Frustum Culling");
     Commands.SetPipeline(Pipeline);
-    const CullingConstants Binding = { .FrameIndex = Frame.Index,
-                                       .DrawsIndex = DrawData.GetSrvIndex(),
-                                       .InstancesIndex = Gpu.instances.GetSrvIndex(),
-                                       .MaterialsIndex = Gpu.materials.GetSrvIndex(),
-                                       .FiltersIndex = Filters.GetSrvIndex(),
+    const CullingConstants Binding = { .FrameDataSrv = Frame.Index,
+                                       .DrawsSrv = DrawData.GetSrvIndex(),
+                                       .InstancesSrv = Gpu.instances.GetSrvIndex(),
+                                       .MaterialsSrv = Gpu.materials.GetSrvIndex(),
+                                       .FiltersSrv = Filters.GetSrvIndex(),
                                        .FilterCount = ListCount,
-                                       .StatisticsIndex = Stats.GetUavIndex(),
+                                       .StatisticsUav = Stats.GetUavIndex(),
                                        .DrawCount = Count,
                                        .CullingEnabled = Culling ? 1u : 0u };
     Commands.SetRootConstants(Binding);

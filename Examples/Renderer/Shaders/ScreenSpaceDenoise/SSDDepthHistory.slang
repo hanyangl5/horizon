@@ -8,7 +8,7 @@ float ViewDepth(float4x4 ViewProjection, float3 WorldPosition) { return mul(View
 [numthreads(16, 16, 1)]
 void CSCopyDepth(uint3 Thread : SV_DispatchThreadID)
 {
-    RWTexture2D<float> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float> Output = ResourceDescriptorHeap[OutputUav];
     uint               Width;
     uint               Height;
     Output.GetDimensions(Width, Height);
@@ -16,8 +16,8 @@ void CSCopyDepth(uint3 Thread : SV_DispatchThreadID)
     {
         return;
     }
-    Texture2D<float>            DepthTexture = ResourceDescriptorHeap[DepthIndex];
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    Texture2D<float>            DepthTexture = ResourceDescriptorHeap[DepthSrv];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
     uint2                       SourceSize;
     DepthTexture.GetDimensions(SourceSize.x, SourceSize.y);
     const int2   Source = RTSourcePixel(int2(Thread.xy), int2(Width, Height), int2(SourceSize));

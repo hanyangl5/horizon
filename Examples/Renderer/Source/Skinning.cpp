@@ -5,8 +5,8 @@
 // Mirrors the RootConstant0 block of Skinning.slang field for field.
 struct SkinningConstants
 {
-    uint32_t JobsIndex;
-    uint32_t PaletteIndex;
+    uint32_t JobsSrv;
+    uint32_t PaletteSrv;
 };
 
 SkinningPass::SkinningPass(hz::RenderContext& Context)
@@ -25,8 +25,8 @@ void SkinningPass::Execute(hz::CommandList& Commands, const hz::GpuSkinning& Ski
     {
         return;
     }
-    const SkinningConstants Constants = { .JobsIndex = Skinning.GetJobs(FrameIndex).GetSrvIndex(),
-                                          .PaletteIndex = Skinning.GetPalette(FrameIndex).GetSrvIndex() };
+    const SkinningConstants Constants = { .JobsSrv = Skinning.GetJobs(FrameIndex).GetSrvIndex(),
+                                          .PaletteSrv = Skinning.GetPalette(FrameIndex).GetSrvIndex() };
     Commands.BeginGpuTimestamp("Skinning");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Constants);

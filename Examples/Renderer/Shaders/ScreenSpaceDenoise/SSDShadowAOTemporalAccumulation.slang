@@ -12,7 +12,7 @@ static const float ClipFloor = 0.1;
 [numthreads(16, 16, 1)]
 void main(uint3 Thread : SV_DispatchThreadID)
 {
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputUav];
     uint                Width;
     uint                Height;
     Output.GetDimensions(Width, Height);
@@ -21,8 +21,8 @@ void main(uint3 Thread : SV_DispatchThreadID)
         return;
     }
 
-    Texture2D<float2> Input = ResourceDescriptorHeap[InputIndex];
-    Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthIndex];
+    Texture2D<float2> Input = ResourceDescriptorHeap[InputSrv];
+    Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthSrv];
     const int2        Size = int2(Width, Height);
     const int2        Pixel = int2(Thread.xy);
     uint2             SourceSize;
@@ -54,7 +54,7 @@ void main(uint3 Thread : SV_DispatchThreadID)
     float  HistoryLength = 0.0;
     if (HistoryValid != 0)
     {
-        StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+        StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
         float4 Sum;
         if (SampleReprojectedHistory(Frames[0], Source, Size, SourceSize, Depth, false, Sum))
         {

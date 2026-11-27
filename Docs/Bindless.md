@@ -2,15 +2,17 @@
 
 Horizon 的 D3D12 后端只使用 bindless 资源绑定，`IGraphics.h` 中的 `BINDLESSRENDERING` 表示该能力。设备需要支持 Shader Model 6.6 及 Resource Binding Tier 3；实际 shader target 可以要求更高版本。
 
-Buffer、Texture 和 Sampler 创建时分配 shader-visible descriptor，索引在资源生命周期内保持稳定。通过 `getSrvIndex()`、`getUavIndex()`、`getCbvIndex()` 和 Sampler 的 `getIndex()` 获取对应索引，再用 root constants 或 GPU Buffer 传给 shader。Texture 的 UAV 索引可以指定 mip。
+Buffer、Texture 和 Sampler 创建时分配 shader-visible descriptor，索引在资源生命周期内保持稳定。通过 `GetSrvIndex()`、`GetUavIndex()`、`GetCbvIndex()` 和 Sampler 的 `GetIndex()` 获取对应索引，再用 root constants 或 GPU Buffer 传给 shader。Texture 的 UAV 索引可以指定 mip。
+
+Renderer 的 C++ 和 Slang 绑定常量按视图命名：只读用 `Srv`，读写用 `Uav`，采样器用 `Sampler`。它们仍是 32 位堆索引。`Index` 留给帧槽、实例或表内元素等数据下标：例如 `MaterialsSrv` 选中材质表，`MaterialIndex` 选中该表的一行。
 
 ```hlsl
-cbuffer RootConstant0 : register(b0) { uint textureIndex; uint samplerIndex; };
+cbuffer RootConstant0 : register(b0) { uint AlbedoSrv; uint SurfaceSampler; };
 
 float4 PSMain(float2 uv : TEXCOORD0) : SV_Target0
 {
-    Texture2D<float4> texture = ResourceDescriptorHeap[textureIndex];
-    SamplerState surface = SamplerDescriptorHeap[samplerIndex];
+    Texture2D<float4> texture = ResourceDescriptorHeap[AlbedoSrv];
+    SamplerState surface = SamplerDescriptorHeap[SurfaceSampler];
     return texture.Sample(surface, uv);
 }
 ```

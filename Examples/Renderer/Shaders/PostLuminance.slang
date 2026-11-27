@@ -3,9 +3,9 @@
 
 cbuffer RootConstant0
 {
-    uint HistogramIndex;
-    uint OutputIndex;
-    uint PreviousIndex;
+    uint HistogramSrv;
+    uint OutputUav;
+    uint PreviousLuminanceSrv;
     float DeltaSeconds;
 };
 
@@ -62,7 +62,7 @@ float ComputeEyeAdaptation(float Previous, float Target)
 [numthreads(64, 1, 1)]
 void CSAdapt(uint Lane : SV_GroupIndex)
 {
-    Texture2D<uint> Histogram = ResourceDescriptorHeap[HistogramIndex];
+    Texture2D<uint> Histogram = ResourceDescriptorHeap[HistogramSrv];
     uint Width, Rows;
     Histogram.GetDimensions(Width, Rows);
     float Sum = 0.0;
@@ -75,12 +75,12 @@ void CSAdapt(uint Lane : SV_GroupIndex)
     if (Lane == 0)
     {
         float Target = clamp(ComputeAverageLuminanceWithoutOutlier(), 0.18 * exp2(HistogramMinEV), 0.18 * exp2(HistogramMaxEV));
-        if (PreviousIndex != 0xffffffffu)
+        if (PreviousLuminanceSrv != 0xffffffffu)
         {
-            Texture2D<float> Previous = ResourceDescriptorHeap[PreviousIndex];
+            Texture2D<float> Previous = ResourceDescriptorHeap[PreviousLuminanceSrv];
             Target = ComputeEyeAdaptation(Previous.Load(int3(0, 0, 0)), Target);
         }
-        RWTexture2D<float> Output = ResourceDescriptorHeap[OutputIndex];
+        RWTexture2D<float> Output = ResourceDescriptorHeap[OutputUav];
         Output[uint2(0, 0)] = Target;
     }
 }

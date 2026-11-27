@@ -6,30 +6,31 @@ cbuffer RootConstant0
     uint  InstanceIndex;
     uint  MaterialIndex;
     uint  MaterialId;
-    uint  FrameIndex;
-    uint  InstancesIndex;
-    uint  MaterialsIndex;
-    uint  TexturesIndex;
-    uint  SamplerIndex;
-    uint  PositionsIndex;
-    uint  NormalsIndex;
-    uint  TexcoordsIndex;
-    uint  DrawsIndex;
-    uint  OitHeadsIndex;
-    uint  OitCounterIndex;
-    uint  OitNodesIndex;
+    uint  FrameDataSrv;
+    uint  InstancesSrv;
+    uint  MaterialsSrv;
+    uint  TexturesSrv;
+    uint  MaterialSampler;
+    uint  PositionsSrv;
+    uint  NormalsSrv;
+    uint  TexcoordsSrv;
+    uint  DrawsSrv;
+    // Gather binds heads/nodes as UAVs; resolve reads them through SRVs in the same slots.
+    uint  OitHeadsView;
+    uint  OitCounterUav;
+    uint  OitNodesView;
     uint  OitMaxNodes;
-    uint  LightingFrameIndex;
-    uint  ShadowMapIndex;
-    uint  ShadowSamplerIndex;
-    uint  EnvironmentIndex;
-    uint  IrradianceIndex;
-    uint  BrdfLutIndex;
-    uint  EnvironmentSamplerIndex;
-    uint  OitOpaqueIndex;
+    uint  LightingFrameSrv;
+    uint  ShadowMapSrv;
+    uint  ShadowSampler;
+    uint  EnvironmentSrv;
+    uint  IrradianceSrv;
+    uint  BrdfLutSrv;
+    uint  EnvironmentSampler;
+    uint  OitOpaqueSrv;
     float OitOpacityBoost;
     uint  OitShowHeatmap;
-    uint  OitOutputIndex;
+    uint  OitOutputUav;
     float OitTime;
 };
 
@@ -70,17 +71,17 @@ struct PSOutput
     float4 MotionMaterialId: SV_Target3;
 };
 
-PSInput BuildVertex(uint VertexId, uint Instance, uint Material, uint ID, uint PositionBuffer, uint NormalBuffer, uint UvBuffer)
+PSInput BuildVertex(uint VertexId, uint Instance, uint Material, uint ID, uint PositionSrv, uint NormalSrv, uint UvSrv)
 {
-    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameIndex];
-    ByteAddressBuffer           Instances = ResourceDescriptorHeap[InstancesIndex];
-    ByteAddressBuffer           Positions = ResourceDescriptorHeap[NonUniformResourceIndex(PositionBuffer)];
+    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameDataSrv];
+    ByteAddressBuffer           Instances = ResourceDescriptorHeap[InstancesSrv];
+    ByteAddressBuffer           Positions = ResourceDescriptorHeap[NonUniformResourceIndex(PositionSrv)];
     float3                      Position = asfloat(Positions.Load3(VertexId * sizeof(float3)));
     // Meshes without texture coordinates have no stream; they sample texel (0, 0).
     uint                        Uv = 0;
-    if (UvBuffer != INVALID_TEXTURE)
+    if (UvSrv != INVALID_TEXTURE)
     {
-        ByteAddressBuffer Texcoords = ResourceDescriptorHeap[NonUniformResourceIndex(UvBuffer)];
+        ByteAddressBuffer Texcoords = ResourceDescriptorHeap[NonUniformResourceIndex(UvSrv)];
         Uv = Texcoords.Load(VertexId * 4);
     }
     const float4x4              World = LoadMatrix(Instances, Instance * 192 + 32);
@@ -93,9 +94,9 @@ PSInput BuildVertex(uint VertexId, uint Instance, uint Material, uint ID, uint P
     Output.WorldPosition = WorldPosition.xyz;
     // Meshes without a normal stream pass a zero normal; SurfaceNormal shades them with the face normal.
     Output.Normal = 0.0;
-    if (NormalBuffer != INVALID_TEXTURE)
+    if (NormalSrv != INVALID_TEXTURE)
     {
-        ByteAddressBuffer Normals = ResourceDescriptorHeap[NonUniformResourceIndex(NormalBuffer)];
+        ByteAddressBuffer Normals = ResourceDescriptorHeap[NonUniformResourceIndex(NormalSrv)];
         Output.Normal = TransformNormal(World, DecodeVertexNormal(Normals.Load(VertexId * 4)));
     }
     Output.Uv = float2(f16tof32(Uv & 0xffffu), f16tof32(Uv >> 16));
@@ -109,20 +110,20 @@ float3 SurfaceNormal(float3 Normal, float3 WorldPosition)
     {
         return normalize(Normal);
     }
-    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameIndex];
+    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameDataSrv];
     const float3                Face = normalize(cross(ddx(WorldPosition), ddy(WorldPosition)));
     return dot(Face, Frame[0].Eye.xyz - WorldPosition) < 0.0 ? -Face : Face;
 }
 
 PSInput VSMain(uint VertexId : SV_VertexID)
 {
-    return BuildVertex(VertexId, InstanceIndex, MaterialIndex, MaterialId, PositionsIndex, NormalsIndex, TexcoordsIndex);
+    return BuildVertex(VertexId, InstanceIndex, MaterialIndex, MaterialId, PositionsSrv, NormalsSrv, TexcoordsSrv);
 }
 
 PSInput VSIndirect(uint VertexId : SV_VertexID)
 {
     const uint        DrawId = InstanceIndex;
-    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsIndex];
+    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsSrv];
     uint4             Object = Draws.Load4(DrawId * 48);
     uint4             Buffers = Draws.Load4(DrawId * 48 + 16);
     uint4             Geometry = Draws.Load4(DrawId * 48 + 32);
@@ -183,8 +184,8 @@ void RunAlphaTest(float Alpha, float AlphaThreshold, float2 Pixel)
 
 PSOutput PSMain(PSInput Input, bool FrontFace : SV_IsFrontFace)
 {
-    SamplerState      SurfaceSampler = SamplerDescriptorHeap[SamplerIndex];
-    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
+    SamplerState      SurfaceSampler = SamplerDescriptorHeap[MaterialSampler];
+    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
     GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Input.MaterialData.x * sizeof(GpuMaterialData));
 
     float4 BaseColorValue = Material.BaseColorFactor;

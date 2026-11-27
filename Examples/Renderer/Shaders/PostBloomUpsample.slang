@@ -1,19 +1,19 @@
 cbuffer RootConstant0
 {
-    uint DownIndex;
-    uint InputIndex;
-    uint OutputIndex;
-    uint SamplerIndex;
+    uint DownSrv;
+    uint InputSrv;
+    uint OutputUav;
+    uint LinearSampler;
 };
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 {
-    Texture2D<float4>   Down = ResourceDescriptorHeap[DownIndex];
-    Texture2D<float4>   Input = ResourceDescriptorHeap[InputIndex];
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
-    SamplerState        ClampSampler = SamplerDescriptorHeap[SamplerIndex];
+    Texture2D<float4>   Down = ResourceDescriptorHeap[DownSrv];
+    Texture2D<float4>   Input = ResourceDescriptorHeap[InputSrv];
+    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputUav];
+    SamplerState        ClampSampler = SamplerDescriptorHeap[LinearSampler];
     uint                Width;
     uint                Height;
     uint                InputWidth;
