@@ -396,41 +396,41 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                            { T.RTReflectionHistory, History },
                            { T.RTReflectionHistory, Write },
                            { T.RTPreviousDepth, Write } };
-    State.RayTracingPass = hz::AddFrameGraphPass(
-        G,
-        {
-            .Name = "Ray Tracing",
-            .Execute =
-                [](const hz::FrameGraphContext& Pass, void* UserData)
-            {
-                const FrameInputs&            Frame = Inputs(Pass);
-                const RenderTargets&          Targets = Frame.Targets;
-                LightingResources             Lighting = Frame.Lighting;
-                const RayTracedEffectsTargets RTTargets = {
-                    .Result = hz::GetFrameGraphTexture(Pass, Targets.RTResult),
-                    .Scratch = hz::GetFrameGraphTexture(Pass, Targets.RTScratch),
-                    .Reflection = hz::GetFrameGraphTexture(Pass, Targets.RTReflection),
-                    .History = hz::GetFrameGraphTexture(Pass, Targets.RTHistory),
-                    .PreviousHistory = hz::GetFrameGraphHistory(Pass, Targets.RTHistory),
-                    .PreviousDepth = hz::GetFrameGraphTexture(Pass, Targets.RTPreviousDepth),
-                    .PreviousFrameDepth = hz::GetFrameGraphHistory(Pass, Targets.RTPreviousDepth),
-                    .ReflectionHistory = hz::GetFrameGraphTexture(Pass, Targets.RTReflectionHistory),
-                    .PreviousReflectionHistory = hz::GetFrameGraphHistory(Pass, Targets.RTReflectionHistory),
-                    .HistoryValid = hz::IsFrameGraphHistoryValid(Pass, Targets.RTHistory) &&
-                                    hz::IsFrameGraphHistoryValid(Pass, Targets.RTPreviousDepth),
-                    .ReflectionHistoryValid = hz::IsFrameGraphHistoryValid(Pass, Targets.RTReflectionHistory),
-                };
-                static_cast<RayTracedEffects*>(UserData)->Execute(Pass.Commands, Frame.Frame,
-                                                                  { .NormalMaterial = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[1]),
-                                                                    .Depth = hz::GetFrameGraphTexture(Pass, Targets.Depth),
-                                                                    .Motion = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[3]) },
-                                                                  Frame.View, Frame.Draws, Lighting, RTTargets, Frame.Hybrid,
-                                                                  Frame.FirstView);
-            },
-            .UserData = &State.RayTracing,
-            .Textures = RTUses,
-            .Buffers = ReadSkinned,
-        });
+    State.RayTracingPass =
+        hz::AddFrameGraphPass(G,
+                              {
+                                  .Name = "Ray Tracing",
+                                  .Execute =
+                                      [](const hz::FrameGraphContext& Pass, void* UserData)
+                                  {
+                                      const FrameInputs&            Frame = Inputs(Pass);
+                                      const RenderTargets&          Targets = Frame.Targets;
+                                      LightingResources             Lighting = Frame.Lighting;
+                                      const RayTracedEffectsTargets RTTargets = {
+                                          .Result = hz::GetFrameGraphTexture(Pass, Targets.RTResult),
+                                          .Scratch = hz::GetFrameGraphTexture(Pass, Targets.RTScratch),
+                                          .Reflection = hz::GetFrameGraphTexture(Pass, Targets.RTReflection),
+                                          .History = hz::GetFrameGraphTexture(Pass, Targets.RTHistory),
+                                          .PreviousHistory = hz::GetFrameGraphHistory(Pass, Targets.RTHistory),
+                                          .PreviousDepth = hz::GetFrameGraphTexture(Pass, Targets.RTPreviousDepth),
+                                          .PreviousFrameDepth = hz::GetFrameGraphHistory(Pass, Targets.RTPreviousDepth),
+                                          .ReflectionHistory = hz::GetFrameGraphTexture(Pass, Targets.RTReflectionHistory),
+                                          .PreviousReflectionHistory = hz::GetFrameGraphHistory(Pass, Targets.RTReflectionHistory),
+                                          .HistoryValid = hz::IsFrameGraphHistoryValid(Pass, Targets.RTHistory) &&
+                                                          hz::IsFrameGraphHistoryValid(Pass, Targets.RTPreviousDepth),
+                                          .ReflectionHistoryValid = hz::IsFrameGraphHistoryValid(Pass, Targets.RTReflectionHistory),
+                                      };
+                                      static_cast<RayTracedEffects*>(UserData)->Execute(
+                                          Pass.Commands, Frame.Frame,
+                                          { .NormalMaterial = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[1]),
+                                            .Depth = hz::GetFrameGraphTexture(Pass, Targets.Depth),
+                                            .Motion = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[3]) },
+                                          Frame.View, Frame.Draws, Lighting, RTTargets, Frame.Hybrid, Frame.FirstView);
+                                  },
+                                  .UserData = &State.RayTracing,
+                                  .Textures = RTUses,
+                                  .Buffers = ReadSkinned,
+                              });
     State.HybridPass =
         hz::AddFrameGraphPass(G,
                               { .Name = "Hybrid Reflections",
@@ -675,17 +675,17 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
     {
         hz::InvalidateFrameGraphHistory(Graph, Targets.TemporalColor);
     }
-    const Matrix4        Current = CameraViewProjection(CameraState.current, CameraState.lens, AspectInverse, Jitter);
-    const FrameData      FrameValues = { .ViewProjection = Current,
-                                         .PreviousViewProjection = CameraViewProjection(CameraState.previous, CameraState.previousLens,
-                                                                                        AspectInverse, State.PreviousJitter),
-                                         .InverseViewProjection = inverse(Current),
-                                         .Eye = CameraState.current.getCol3(),
-                                         .Near = CameraState.lens.nearPlane,
-                                         .Far = CameraState.lens.farPlane,
-                                         .Width = Target.GetWidth(),
-                                         .Height = Target.GetHeight() };
-    const hz::BufferSrv  Frame = Upload.UploadStructured(&FrameValues, sizeof(FrameValues));
+    const Matrix4       Current = CameraViewProjection(CameraState.current, CameraState.lens, AspectInverse, Jitter);
+    const FrameData     FrameValues = { .ViewProjection = Current,
+                                        .PreviousViewProjection = CameraViewProjection(CameraState.previous, CameraState.previousLens,
+                                                                                       AspectInverse, State.PreviousJitter),
+                                        .InverseViewProjection = inverse(Current),
+                                        .Eye = CameraState.current.getCol3(),
+                                        .Near = CameraState.lens.nearPlane,
+                                        .Far = CameraState.lens.farPlane,
+                                        .Width = Target.GetWidth(),
+                                        .Height = Target.GetHeight() };
+    const hz::BufferSrv Frame = Upload.UploadStructured(&FrameValues, sizeof(FrameValues));
     ASSERT(Frame.IsValid());
     // Frame shape the passes depend on.
     const bool                 RayTracingReady = State.RayTracing.IsSupported();

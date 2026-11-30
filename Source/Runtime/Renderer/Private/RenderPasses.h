@@ -76,21 +76,21 @@ struct RenderViewState
     ~RenderViewState() { hz::ExitFrameGraph(Graph); }
 
     hz::RenderCameraID CameraId;
-    hz::FrameUpload                        Upload;
-    RayTracedEffects                       RayTracing;
-    PostEffects                            PostProcessing;
-    hz::FrameGraph*                        Graph = nullptr;
-    RenderTargets                          Targets;
-    hz::FrameGraphPass                     SkinningGraphPass;
-    hz::FrameGraphPass                     LightMaskPass;
-    hz::FrameGraphPass                     GTAOGraphPass;
-    hz::FrameGraphPass                     RayTracingPass;
-    hz::FrameGraphPass                     HybridPass;
-    hz::FrameGraphPass                     HybridHistoryPass;
-    hz::FrameGraphPass                     TransparencyPass;
-    hz::FrameGraphPass                     TemporalAAPass;
-    TemporalJitter                         PreviousJitter = TemporalJitter{};
-    bool                                   TemporalAAWasEnabled = false;
+    hz::FrameUpload    Upload;
+    RayTracedEffects   RayTracing;
+    PostEffects        PostProcessing;
+    hz::FrameGraph*    Graph = nullptr;
+    RenderTargets      Targets;
+    hz::FrameGraphPass SkinningGraphPass;
+    hz::FrameGraphPass LightMaskPass;
+    hz::FrameGraphPass GTAOGraphPass;
+    hz::FrameGraphPass RayTracingPass;
+    hz::FrameGraphPass HybridPass;
+    hz::FrameGraphPass HybridHistoryPass;
+    hz::FrameGraphPass TransparencyPass;
+    hz::FrameGraphPass TemporalAAPass;
+    TemporalJitter     PreviousJitter = TemporalJitter{};
+    bool               TemporalAAWasEnabled = false;
 };
 struct hz::SceneRenderer
 {
