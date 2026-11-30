@@ -106,7 +106,12 @@ else()
     )
 endif()
 
+file(GLOB renderer_sources CONFIGURE_DEPENDS ${ENGINE_RUNTIME_SOURCE_DIR}/Renderer/Private/*.cpp)
+target_sources(${ENGINE_RUNTIME} PRIVATE ${renderer_sources})
+set_source_files_properties(${renderer_sources} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
 set(RUNTIME_INCLUDE_DIR
+    ${ENGINE_RUNTIME_SOURCE_DIR}/Renderer/Public
     ${ENGINE_SOURCE_DIR}
     ${ENGINE_RUNTIME_SOURCE_DIR}/Platform/Public
     ${ENGINE_RUNTIME_SOURCE_DIR}/Core/Public
@@ -202,4 +207,5 @@ set_target_properties(${ENGINE_RUNTIME} PROPERTIES FOLDER "Horizon")
 if(WIN32)
     target_link_libraries(${ENGINE_RUNTIME} PRIVATE bcrypt)
     include(RuntimeShaders)
+    include(HybridReflectionsShaders)
 endif()

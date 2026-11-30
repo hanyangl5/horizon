@@ -82,8 +82,12 @@ Up to three frames are in flight; Draw blocks on the oldest one instead of skipp
 With VSync on, or in a window, present follows the display refresh, so GPU idle time
 between frames is expected unless a frame takes longer than the refresh interval.
 
-Losing window focus releases the mouse and stops movement. Each pass has a single
-`resize()` for size-dependent targets; fixed pipelines, environment textures,
-blue noise and acceleration structures remain alive. Resize resets render history.
-Shutdown waits for GPU work, then releases the render passes and GpuScene,
-RenderScene, World, asset manager/loaders and render context in order.
+The default scene pipeline lives in `Source/Runtime/Renderer`, with shaders in
+`Source/Shaders/Renderer`. The sample supplies its scene, camera, environment assets
+and optional editor overlay. Use `RenderSceneView` for the window or a render-target
+texture. `PresentToWindow` scales a sampleable target in the window format to the
+swapchain. Window resizing preserves the resolution of caller-owned targets.
+
+Use `RenderSceneViews` for several cameras on the same scene in one frame. Views
+share scene uploads, skinning and submission. Keep the same order across frames to
+reuse each view's history. The final view can present and receive the editor overlay.

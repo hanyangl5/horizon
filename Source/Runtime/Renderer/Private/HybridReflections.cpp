@@ -1,8 +1,8 @@
 #include "HybridReflections.h"
 #include "Core/ICVar.h"
-#include "../Shaders/FidelityFX/HybridReflections/common_types.h"
-#include "../Shaders/FidelityFX/HybridReflections/Declarations.h"
-#include "../Shaders/FidelityFX/HybridReflections/BlueNoiseTables.inl"
+#include "Shaders/Renderer/FidelityFX/HybridReflections/common_types.h"
+#include "Shaders/Renderer/FidelityFX/HybridReflections/Declarations.h"
+#include "Shaders/Renderer/FidelityFX/HybridReflections/BlueNoiseTables.inl"
 #include <string.h>
 
 #include "copy_depth_and_reset_buffers.h"

@@ -95,8 +95,8 @@ void EnvironmentPass::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, co
         { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } },
           .depthAttachment = { .pTexture = &Depth, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } },
         Dependencies.Get());
-    Commands.SetViewport(0, 0, (float)Context.GetWidth(), (float)Context.GetHeight());
-    Commands.SetScissor(0, 0, Context.GetWidth(), Context.GetHeight());
+    Commands.SetViewport(0, 0, (float)Color.GetWidth(), (float)Color.GetHeight());
+    Commands.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Constants);
     Commands.Draw(36);

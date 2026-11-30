@@ -295,7 +295,7 @@ RAII 让每个拥有者负责释放自己的资源，也要求调用方按正确
 | [World.h](../Source/Runtime/Scene/Public/Scene/World.h) 与 [SceneComponents.h](../Source/Runtime/Scene/Public/Scene/SceneComponents.h) | 实体、组件、层级及持久身份 |
 | [WorldAssetBindings.h](../Source/Runtime/Scene/Public/Scene/WorldAssetBindings.h) | 从 AssetID 到持有运行时引用 |
 | [RenderScene.h](../Source/Runtime/Scene/Public/Scene/RenderScene.h) | 提取记录、active list 和变更范围 |
-| [GpuScene.h](../Source/Runtime/Scene/Public/Scene/GpuScene.h) 与 [RenderPasses.cpp](../Examples/Renderer/Source/RenderPasses.cpp) | BeginFrame、Upload、ExecuteFrameGraph、Submit、EndFrame 的完整交接 |
+| [GpuScene.h](../Source/Runtime/Scene/Public/Scene/GpuScene.h) 与 [RenderPasses.cpp](../Source/Runtime/Renderer/Private/RenderPasses.cpp) | BeginFrame、Upload、ExecuteFrameGraph、Submit、EndFrame 的完整交接 |
 | [WorldArchive.h](../Source/Runtime/Scene/Public/Scene/WorldArchive.h) | 持久化、验证和恢复的边界 |
 
 阅读时可以用三个场景检查自己的理解：移动一把椅子，哪些数据需要更新；删除椅子后旧帧仍在执行，谁继续持有资源；重新打开 World，哪些 ID 保持不变，哪些句柄需要重新取得。能够沿代码回答这些问题，就已经掌握了这套设计的主线。

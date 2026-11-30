@@ -102,16 +102,16 @@ PostEffects::PostEffects(hz::RenderContext& Context): Context(Context)
            BloomUpsamplePipeline.IsValid());
 }
 
-void PostEffects::Resize()
+void PostEffects::Resize(hz::Format OutputFormat)
 {
-    if (!ToneMapPipeline.IsValid() || ColorFormat != Context.GetColorFormat())
+    if (!ToneMapPipeline.IsValid() || ColorFormat != OutputFormat)
     {
-        ColorFormat = Context.GetColorFormat();
+        ColorFormat = OutputFormat;
         ToneMapPipeline = Context.CreateGraphicsPipeline({
             .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                         { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                             .pFileName = "PostToneMap.slang" },
-            .colorTargets = { { .Format = Context.GetColorFormat() } },
+            .colorTargets = { { .Format = OutputFormat } },
             .Name = "Renderer.HDR.ToneMap",
         });
     }
@@ -119,7 +119,7 @@ void PostEffects::Resize()
 }
 
 void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
-                          float DeltaSeconds, const PostEffectsTargets& Targets)
+                          float DeltaSeconds, const PostEffectsTargets& Targets, bool WindowEncoding)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("PostEffects::execute");
     ASSERT(SceneColor.IsValid() && RenderTarget.IsValid() && Targets.Adapted && Targets.PreviousAdapted);
@@ -132,7 +132,7 @@ void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& Scene
     Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1, MeteringDependencies.Get());
     RunAdaptation(Commands, DeltaSeconds, Targets);
     RunBloom(Commands, SceneColor, Targets);
-    ToneMap(Commands, SceneColor, RenderTarget, Targets);
+    ToneMap(Commands, SceneColor, RenderTarget, Targets, WindowEncoding);
     Commands.EndGpuTimestamp();
 }
 
@@ -207,11 +207,13 @@ void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, c
 }
 
 void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
-                          const PostEffectsTargets& Targets)
+                          const PostEffectsTargets& Targets, bool WindowEncoding)
 {
     const uint32_t     Width = RenderTarget.GetWidth();
     const uint32_t     Height = RenderTarget.GetHeight();
-    const bool SrgbTarget = Context.GetColorFormat() == hz::Format::R8G8B8A8_SRGB || Context.GetColorFormat() == hz::Format::B8G8R8A8_SRGB;
+    const hz::Format        OutputFormat = RenderTarget.GetFormat();
+    const hz::OutputMode    OutputMode = WindowEncoding ? Context.GetOutputMode() : hz::OUTPUT_MODE_SDR;
+    const bool              SrgbTarget = OutputFormat == hz::Format::R8G8B8A8_SRGB || OutputFormat == hz::Format::B8G8R8A8_SRGB;
     hz::DependencyList Dependencies;
     const hz::GPUTexture*   Bloom = GBloom.GetBool() ? Targets.BloomUp[0] : nullptr;
     const PostToneConstants Constants = {
@@ -231,8 +233,8 @@ void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& Scene
         .B = Settings.UchimuraB,
         .StartCompression = Settings.StartCompression,
         .Desaturation = Settings.Desaturation,
-        .OutputMode = (uint32_t)Context.GetOutputMode(),
-        .EncodeSRGB = Context.GetOutputMode() == hz::OUTPUT_MODE_SDR && !SrgbTarget ? 1u : 0u,
+        .OutputMode = (uint32_t)OutputMode,
+        .EncodeSRGB = OutputMode == hz::OUTPUT_MODE_SDR && !SrgbTarget ? 1u : 0u,
         .PaperWhiteNits = fmaxf(Settings.PaperWhiteNits, 1.0f),
         .PeakNits = Context.IsHDREnabled() ? Context.GetHDRMetadata().maxContentLightLevel : 100.0f,
     };

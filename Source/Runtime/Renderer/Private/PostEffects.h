@@ -50,10 +50,10 @@ public:
     static constexpr hz::Format BloomFormat = hz::Format::R16G16B16A16_SFLOAT;
 
     explicit PostEffects(hz::RenderContext& Context);
-    // Rebuilds the tone map pipeline when the swap chain format changes.
-    void Resize();
+    // Rebuilds the tone map pipeline when the output format changes.
+    void Resize(hz::Format OutputFormat);
     void Execute(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget, float DeltaSeconds,
-                 const PostEffectsTargets& Targets);
+                 const PostEffectsTargets& Targets, bool WindowEncoding);
 
     PostEffectsSettings Settings;
 
@@ -61,7 +61,7 @@ private:
     void RunBloom(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const PostEffectsTargets& Targets);
     void RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, const PostEffectsTargets& Targets);
     void ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
-                 const PostEffectsTargets& Targets);
+                 const PostEffectsTargets& Targets, bool WindowEncoding);
 
     hz::RenderContext& Context;
     hz::GPUSampler     Sampler;

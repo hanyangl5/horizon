@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Renderer/SceneRenderer.h"
 #include "Core/IContainer.h"
 #include "Core/IMath.h"
 #include "Core/IUniquePtr.h"
@@ -18,14 +19,7 @@
 #include "Transparency.h"
 #include "RayTracedEffects.h"
 #include "Skinning.h"
-
-struct RenderPassesDesc
-{
-    hz::RenderContext* Context = nullptr;
-    hz::RenderScene*   Scene = nullptr;
-    hz::AssetManager*  AssetManager = nullptr;
-    hz::RenderCameraID Camera;
-};
+#include "RayTracingScene.h"
 
 class GBuffer
 {
@@ -70,62 +64,21 @@ struct RenderTargets
     hz::FrameGraphTexture BloomDown[PostEffectsTargets::BloomLevels];
     hz::FrameGraphTexture BloomUp[PostEffectsTargets::BloomLevels - 1];
     hz::FrameGraphTexture AdaptedLuminance;
-    hz::FrameGraphTexture Backbuffer;
+    hz::FrameGraphTexture Output;
 };
 
-struct RecordedFrame
+struct RenderViewState
 {
-    hz::SceneView          View;
-    hz::BufferSrv          Constants;
-    const hz::GpuDrawList& Draws;
-    const hz::GPUSampler&  Sampler;
-    hz::CommandList*       Commands = nullptr;
-    const hz::GPUTexture*  Backbuffer = nullptr;
-    TemporalJitter         Jitter{};
-    bool                   Transparent = false;
-};
+    RenderViewState(hz::RenderContext& Context, RayTracingScene& RayScene, const hz::GPUTexture& Noise, uint32_t FrameCount):
+        Upload(Context, FrameCount), RayTracing(Context, RayScene, Noise), PostProcessing(Context), Graph(hz::InitFrameGraph(&Context))
+    {
+    }
+    ~RenderViewState() { hz::ExitFrameGraph(Graph); }
 
-class RenderPasses
-{
-public:
-    RenderPasses(const RenderPassesDesc& Desc);
-    ~RenderPasses();
-
-    bool Resize(uint32_t Width, uint32_t Height);
-
-    void          Update(float DeltaSeconds);
-    RecordedFrame Record();
-    void          EndFrame(hz::SubmitHandle Submission);
-
-private:
-    void BuildGraph();
-
-    hz::RenderContext& Context;
-    hz::RenderScene&   Scene;
-    hz::AssetManager&  Assets;
     hz::RenderCameraID CameraId;
-
-    hz::UniquePtr<FrustumCulling>          Culling;
-    hz::UniquePtr<SkinningPass>            SkinningCompute;
-    hz::UniquePtr<GBuffer>                 GBufferPass;
-    hz::UniquePtr<DeferredLighting>        Lighting;
-    hz::UniquePtr<ClusteredLighting>       Clusters;
-    hz::UniquePtr<PostEffects>             PostProcessing;
-    hz::UniquePtr<GTAO>                    GroundTruthAO;
-    hz::UniquePtr<EnvironmentPass>         Environment;
-    hz::UniquePtr<ShadowMap>               Shadows;
-    hz::UniquePtr<Transparency>            Transparency;
-    hz::UniquePtr<RayTracedEffects>        RayTracing;
-    hz::UniquePtr<TemporalAA>              Antialiasing;
-    hz::GPUSampler                         LinearSampler;
-    hz::GpuDrawList                        Draws;
-    float                                  PendingDeltaSeconds = 0.0f;
-    static constexpr uint32_t              FrameCount = 3;
     hz::FrameUpload                        Upload;
-    uint32_t                               NextFrame = 0;
-    uint32_t                               FrameNumber = 0;
-    hz::GpuScene                           GpuSceneData;
-    hz::GpuSkinning                        Skinning;
+    RayTracedEffects                       RayTracing;
+    PostEffects                            PostProcessing;
     hz::FrameGraph*                        Graph = nullptr;
     RenderTargets                          Targets;
     hz::FrameGraphPass                     SkinningGraphPass;
@@ -138,4 +91,46 @@ private:
     hz::FrameGraphPass                     TemporalAAPass;
     TemporalJitter                         PreviousJitter = TemporalJitter{};
     bool                                   TemporalAAWasEnabled = false;
+};
+struct hz::SceneRenderer
+{
+public:
+    SceneRenderer(RenderContext& Context, RenderScene& Scene, AssetManager& Assets);
+    ~SceneRenderer();
+
+    bool Load(const RendererAssets& Files);
+    bool Render(Span<const RenderView> Requested, float DeltaSeconds, const RenderOverlay& Overlay);
+
+private:
+    void BuildGraph(RenderViewState& State);
+    void Record(RenderViewState& State, const GPUTexture& Target, CommandList& Commands, const SceneView& View, float DeltaSeconds,
+                bool FirstView, bool WindowEncoding, const hz::RenderOverlay* Overlay);
+    bool Prepare(RenderViewState& State, const RenderView& View, const GPUTexture& Target);
+    hz::RenderContext& Context;
+    hz::RenderScene&   Scene;
+    hz::AssetManager&  Assets;
+
+    hz::UniquePtr<FrustumCulling>             Culling;
+    hz::UniquePtr<SkinningPass>               SkinningCompute;
+    hz::UniquePtr<GBuffer>                    GBufferPass;
+    hz::UniquePtr<DeferredLighting>           Lighting;
+    hz::UniquePtr<ClusteredLighting>          Clusters;
+    hz::UniquePtr<GTAO>                       GroundTruthAO;
+    hz::UniquePtr<EnvironmentPass>            Environment;
+    hz::UniquePtr<ShadowMap>                  Shadows;
+    hz::UniquePtr<Transparency>               Transparency;
+    hz::UniquePtr<TemporalAA>                 Antialiasing;
+    hz::GPUSampler                            LinearSampler;
+    hz::GpuDrawList                           Draws;
+    GPUPipeline                               PresentPipeline;
+    Format                                    PresentFormat{};
+    static constexpr uint32_t                 FrameCount = 3;
+    uint32_t                                  NextFrame = 0;
+    uint32_t                                  FrameNumber = 0;
+    hz::GpuScene                              GpuSceneData;
+    hz::GpuSkinning                           Skinning;
+    hz::Array<hz::UniquePtr<RenderViewState>> Views;
+    hz::GPUTexture                            Noise;
+    RayTracingScene                           RayScene;
+    hz::SubmitHandle                          Submissions[FrameCount]{};
 };

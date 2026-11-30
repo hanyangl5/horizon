@@ -1,11 +1,13 @@
-// GPU tests of the Examples/Renderer shaders and passes, built on the shared asset fixtures.
+// GPU tests of the runtime renderer shaders and passes, built on the shared asset fixtures.
 #include "AssetTestFixtures.h"
-#include "../../Examples/Renderer/Source/RendererConstants.h"
-#include "../../Examples/Renderer/Source/DeferredLighting.h"
-#include "../../Examples/Renderer/Source/ClusteredLighting.h"
+#include "../../Source/Runtime/Renderer/Private/RendererConstants.h"
+#include "../../Source/Runtime/Renderer/Private/DeferredLighting.h"
+#include "../../Source/Runtime/Renderer/Private/ClusteredLighting.h"
 #include "Scene/GpuDrawList.h"
-#include "../../Examples/Renderer/Source/FrustumCulling.h"
-#include "../../Examples/Renderer/Source/RayTracingScene.h"
+#include "../../Source/Runtime/Renderer/Private/FrustumCulling.h"
+#include "../../Source/Runtime/Renderer/Private/RayTracingScene.h"
+#include "Renderer/SceneRenderer.h"
+#include "Platform/IOperatingSystem.h"
 #include <bit>
 #include <cmath>
 #include <d3d12sdklayers.h>
@@ -87,7 +89,7 @@ TEST_F(SlangCacheTest, SlangCacheTracksNestedIncludes)
 TEST_F(SceneAssetLoaderTest, RendererMotionUsesPerspectiveCorrectSubmittedTransforms)
 {
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::RenderContext context({ .pAppName = "RendererMotionTest", .enableGpuValidation = true });
     hz::GPUPipeline   pipeline = context.CreateGraphicsPipeline({
@@ -192,7 +194,7 @@ TEST_F(SceneAssetLoaderTest, RendererMotionUsesPerspectiveCorrectSubmittedTransf
 TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
 {
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::RenderContext context({ .pAppName = "RendererCullingTest", .enableGpuValidation = true });
     hz::GPUPipeline   pipeline =
@@ -404,7 +406,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
     Wait(assetManager, blendMaterial);
     ASSERT_EQ(assetManager.GetState(blendMaterial), hz::AssetState::Ready);
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
 
     hz::GpuDrawList     draws(context);
@@ -545,7 +547,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     // Three indices consume six bytes; RAW loads require a second complete DWORD.
     ASSERT_EQ(mesh->GetIndexBuffer().GetSize(), 8u);
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::GPUPipeline pipeline = context.CreateGraphicsPipeline({
         .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
@@ -696,19 +698,22 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PickPS" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
-                                                         .pFileName = "InspectorGeometry.slang" },
+                                                         .pFileName = "../../Editor/Shaders/InspectorGeometry.slang" },
                                          .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                          .colorTargets = { { .Format = hz::Format::R32G32_UINT } },
                                          .depthStencilFormat = hz::Format::D24_UNORM_S8_UINT,
                                          .indirectDrawId = true });
-    hz::GPUPipeline maskPipeline = context.CreateGraphicsPipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "MaskVS" },
-                                    { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "MaskPS" } },
-                        .sourceDirectory = DirectoryOtherFiles, .pFileName = "InspectorGeometry.slang" },
-        .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL }, .colorTargets = { { .Format = hz::Format::R8_UNORM } },
-        .depthStencilFormat = hz::Format::D24_UNORM_S8_UINT, .indirectDrawId = true });
+    hz::GPUPipeline maskPipeline =
+        context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "MaskVS" },
+                                                                     { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "MaskPS" } },
+                                                         .sourceDirectory = DirectoryOtherFiles,
+                                                         .pFileName = "../../Editor/Shaders/InspectorGeometry.slang" },
+                                         .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
+                                         .colorTargets = { { .Format = hz::Format::R8_UNORM } },
+                                         .depthStencilFormat = hz::Format::D24_UNORM_S8_UINT,
+                                         .indirectDrawId = true });
     ASSERT_TRUE(maskPipeline.IsValid());
-    const std::filesystem::path editorShaders = shaders.parent_path().parent_path().parent_path() / "Source/Editor/Shaders";
+    const std::filesystem::path editorShaders = shaders.parent_path().parent_path() / "Editor/Shaders";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, editorShaders.string().c_str());
     hz::GPUPipeline readPick =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
@@ -1033,7 +1038,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
         GTEST_SKIP() << "Selected device does not support ray tracing pipelines";
     }
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::GPURayTracingPipeline reflection = context.CreateRayTracingPipeline({
         .sourceDirectory = DirectoryOtherFiles,
@@ -1350,7 +1355,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
         GTEST_SKIP() << "Selected device does not support inline ray queries";
     }
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::GPUPipeline shadow =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } },
@@ -1579,7 +1584,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
 TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBoundsOverflow)
 {
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::RenderContext context({ .pAppName = "CookbookPpllTest", .enableGpuValidation = true });
     hz::GPUPipeline   gather =
@@ -1804,7 +1809,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
 TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
 {
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::RenderContext context({ .pAppName = "CookbookPostTest", .enableGpuValidation = true });
     const auto        compute = [&](const char* file, const char* entry)
@@ -1829,7 +1834,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                          .sourceDirectory = DirectoryOtherFiles,
                                                          .pFileName = "DeferredLighting.slang" },
                                          .colorTargets = { { .Format = hz::Format::R32G32B32A32_SFLOAT } } });
-    const std::filesystem::path editorShaders = shaders.parent_path().parent_path().parent_path() / "Source/Editor/Shaders";
+    const std::filesystem::path editorShaders = shaders.parent_path().parent_path() / "Editor/Shaders";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, editorShaders.string().c_str());
     hz::GPUPipeline outline = context.CreateGraphicsPipeline({
         .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" }, { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
@@ -2250,7 +2255,7 @@ TEST_F(SceneAssetLoaderTest, RendererMaskUsesReferenceDitherAndDistanceCutoffWhi
 {
     hz::RenderContext           context({ .pAppName = "RendererMaskAlphaTest", .enableGpuValidation = true });
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     uint32_t normalDDS[36] = {};
     normalDDS[0] = 0x20534444; // DDS magic.
@@ -2415,7 +2420,7 @@ TEST_F(SceneAssetLoaderTest, RendererMaskUsesReferenceDitherAndDistanceCutoffWhi
 TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDepth)
 {
     const std::filesystem::path shaders =
-        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Examples/Renderer/Shaders");
+        std::filesystem::absolute(std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::RenderContext context({ .pAppName = "RendererTemporalAndGTAOTest", .enableGpuValidation = true });
     const auto pipeline = [&](const char* file, const char* entry)
@@ -2546,4 +2551,126 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
     EXPECT_LT(values[4], values[5]);      // The nearer ledge occludes the back plane.
     EXPECT_NEAR(values[6], 0.445833f, 1e-4f); // Filters the neighbor on the same plane and rejects the brighter ledge.
     EXPECT_FLOAT_EQ(values[7], 0.0f);
+}
+
+extern void initWindowClass();
+extern void exitWindowClass();
+
+TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
+{
+    const std::filesystem::path root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+    if (!std::filesystem::exists(root / "Assets/Cookbook/immenstadter_horn_2k_prefilter.ktx") ||
+        !std::filesystem::exists(root / "Examples/Renderer/Assets/blue_noise_128x128x64.dds"))
+    {
+        GTEST_SKIP() << "Renderer environment and blue noise assets required";
+    }
+    SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, (root / "Source/Shaders/Renderer").string().c_str());
+    SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryTextures, root.string().c_str());
+
+    initWindowClass();
+    WindowDesc window = { .WindowedRect = { 0, 0, 640, 480 }, .ClientRect = { 0, 0, 640, 480 }, .Hidden = true };
+    OpenWindow("SceneRendererTest", &window);
+    {
+        hz::RenderContext context({ .pAppName = "SceneRendererTest",
+                                    .windowHandle = window.Handle,
+                                    .Width = 640,
+                                    .Height = 480,
+                                    .imageCount = 2,
+                                    .colorFormat = hz::Format::B8G8R8A8_SRGB,
+                                    .colorSpace = COLOR_SPACE_SDR_SRGB });
+        hz::AssetCatalog  catalog;
+        hz::AssetManager  assets(catalog, &context);
+        hz::TypeRegistry  types;
+        ASSERT_TRUE(types.RegisterBuiltins());
+        hz::World  world(types);
+        hz::Entity camera = world.CreatePersistentEntity();
+        hz::Camera lens{};
+        Matrix4    pose = Matrix4::identity();
+        ASSERT_TRUE(world.SetComponent(camera, hz::SceneTypes::camera, &lens));
+        ASSERT_TRUE(world.SetComponent(camera, hz::SceneTypes::localMatrix, &pose));
+        hz::PointLightComponent local;
+        hz::Entity              emitter = world.CreatePersistentEntity();
+        Matrix4                 lightPose = Matrix4::translation(Vector3(0, 0, -3));
+        ASSERT_TRUE(world.SetComponent(emitter, hz::SceneTypes::pointLight, &local));
+        ASSERT_TRUE(world.SetComponent(emitter, hz::SceneTypes::localMatrix, &lightPose));
+        hz::RenderScene scene(world, assets);
+        scene.Update();
+        hz::SceneRenderer* renderer = hz::InitSceneRenderer(context, scene, assets,
+                                                            { .Prefiltered = "Assets/Cookbook/immenstadter_horn_2k_prefilter.ktx",
+                                                              .Irradiance = "Assets/Cookbook/immenstadter_horn_2k_irradiance.ktx",
+                                                              .BrdfLut = "Assets/Cookbook/brdfLUT.ktx",
+                                                              .BlueNoise = "Examples/Renderer/Assets/blue_noise_128x128x64.dds" });
+        ASSERT_NE(renderer, nullptr);
+        const hz::GPUTexture target = context.CreateTexture({ .Width = 1280,
+                                                              .Height = 720,
+                                                              .Format = context.GetColorFormat(),
+                                                              .StartState = RESOURCE_STATE_RENDER_TARGET,
+                                                              .Descriptors = DESCRIPTOR_TYPE_TEXTURE,
+                                                              .GetRenderTarget = true });
+        const hz::RenderView view = { .Camera = scene.FindCamera(camera), .Target = &target, .PresentToWindow = true };
+        EXPECT_TRUE(hz::RenderSceneView(*renderer, view, 1.0f / 60));
+        ASSERT_TRUE(context.Resize(900, 600));
+        EXPECT_TRUE(hz::RenderSceneView(*renderer, view, 1.0f / 60));
+        const hz::GPUTexture thumbnail = context.CreateTexture({ .Width = 256,
+                                                                 .Height = 192,
+                                                                 .Format = hz::Format::R16G16B16A16_SFLOAT,
+                                                                 .StartState = RESOURCE_STATE_RENDER_TARGET,
+                                                                 .Descriptors = DESCRIPTOR_TYPE_TEXTURE,
+                                                                 .GetRenderTarget = true });
+        const hz::Entity     other = world.CreatePersistentEntity();
+        ASSERT_TRUE(world.SetComponent(other, hz::SceneTypes::camera, &lens));
+        ASSERT_TRUE(world.SetComponent(other, hz::SceneTypes::localMatrix, &pose));
+        scene.Update();
+        const hz::RenderView views[] = { { .Camera = scene.FindCamera(other), .Target = &thumbnail }, view };
+        SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, (root / "Tests/Scene").string().c_str());
+        struct Probe
+        {
+            hz::GPUPipeline Pipeline;
+            hz::GPUBuffer   Results;
+        } probe = { context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
+                                                                    .sourceDirectory = DirectoryOtherFiles,
+                                                                    .pFileName = "RenderViewTests.slang" } }),
+                    context.CreateBuffer({ .Size = 8,
+                                           .ElementCount = 2,
+                                           .StructStride = 4,
+                                           .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                           .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                           .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER }) };
+        ASSERT_TRUE(probe.Pipeline.IsValid());
+        const hz::RenderOverlay probeView = { .UserData = &probe,
+                                              .Record = [](void* user, hz::RenderContext&, hz::CommandList& cmd, const hz::GPUTexture&,
+                                                           hz::BufferSrv frame, const hz::SceneView&, const hz::GpuDrawList&,
+                                                           const hz::GPUSampler&, bool, float, float)
+                                              {
+                                                  Probe& probe = *static_cast<Probe*>(user);
+                                                  cmd.SetPipeline(probe.Pipeline);
+                                                  cmd.SetRootConstant({ frame.Index, probe.Results.GetUavIndex() });
+                                                  cmd.Dispatch(1, 1, 1,
+                                                               { .buffers = { frame.Buffer }, .storageBuffers = { &probe.Results } });
+                                              } };
+        const hz::GPUBuffer readback = context.CreateBuffer({ .Size = 8,
+                                                              .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
+                                                              .StartState = RESOURCE_STATE_COPY_DEST,
+                                                              .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+        const auto          expectSize = [&](uint32_t width, uint32_t height)
+        {
+            hz::CommandList& cmd = context.AcquireCommandList();
+            cmd.CopyBuffer(readback, 0, probe.Results, 0, 8);
+            context.Wait(context.Submit(cmd));
+            const uint32_t* dimensions = static_cast<const uint32_t*>(readback.Get()->pCpuMappedAddress);
+            EXPECT_EQ(dimensions[0], width);
+            EXPECT_EQ(dimensions[1], height);
+        };
+        EXPECT_TRUE(hz::RenderSceneViews(*renderer, views, 1.0f / 60, probeView));
+        expectSize(1280, 720);
+        const hz::RenderView windowViews[] = { views[0], { .Camera = view.Camera } };
+        EXPECT_TRUE(hz::RenderSceneViews(*renderer, windowViews, 1.0f / 60, probeView));
+        expectSize(900, 600);
+        EXPECT_TRUE(hz::RenderSceneView(*renderer, views[0], 1.0f / 60, probeView));
+        expectSize(256, 192);
+        context.WaitIdle();
+        hz::ExitSceneRenderer(renderer);
+    }
+    ClosePlatformWindow(&window);
+    exitWindowClass();
 }

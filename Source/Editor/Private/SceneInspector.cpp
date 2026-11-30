@@ -1,4 +1,5 @@
 #include "Editor/SceneInspector.h"
+#include "Renderer/GeometryBindings.h"
 #include "Scene/SceneComponents.h"
 #include "InspectorWindow.h"
 #include "TransformGizmo.h"
@@ -48,8 +49,12 @@ struct SceneInspector::Panel
 };
 
 SceneInspector::SceneInspector(const WindowHandle& Owner, hz::World& World, const hz::TypeRegistry& Types, hz::Entity Camera,
-                               hz::RenderContext& Context, const ViewportGeometry& Geometry):
-    Picking(Context, Geometry), UI(hz::MakeUnique<Panel>(*this, Owner, World, Types, Camera))
+                               hz::RenderContext& Context):
+    Picking(Context, { .Shader = "InspectorGeometry.slang",
+                       .DepthFormat = hz::Format::D24_UNORM_S8_UINT,
+                       .BindingSlot = GeometryBindingSlot,
+                       .DrawSlot = GeometryDrawSlot }),
+    UI(hz::MakeUnique<Panel>(*this, Owner, World, Types, Camera))
 {
     if (!UI->Window)
     {
@@ -58,6 +63,20 @@ SceneInspector::SceneInspector(const WindowHandle& Owner, hz::World& World, cons
 }
 
 SceneInspector::~SceneInspector() { DestroyInspectorWindow(UI->Window); }
+
+hz::RenderOverlay SceneInspector::GetOverlay()
+{
+    return { .UserData = this,
+             .Record =
+                 [](void* User, hz::RenderContext& Context, hz::CommandList& Commands, const hz::GPUTexture& Target, hz::BufferSrv Frame,
+                    const hz::SceneView& View, const hz::GpuDrawList& Draws, const hz::GPUSampler& Sampler, bool Transparent, float JitterX,
+                    float JitterY)
+             {
+                 static_cast<SceneInspector*>(User)->RecordOverlay(Context, Commands, Target, Frame, View, Draws, Sampler, Transparent,
+                                                                   JitterX, JitterY);
+             },
+             .Submitted = [](void* User, hz::SubmitHandle Submission) { static_cast<SceneInspector*>(User)->OnPresented(Submission); } };
+}
 
 void SceneInspector::OnPresented(hz::SubmitHandle Submission)
 {

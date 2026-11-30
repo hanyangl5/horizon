@@ -1,5 +1,5 @@
 # FidelityFX SDK 1.1.4 sample and component permutations used with forward depth.
-set(hybrid_shader_dir ${HORIZON_EXAMPLES_SOURCE_DIR}/Renderer/Shaders/FidelityFX)
+set(hybrid_shader_dir ${ENGINE_SOURCE_DIR}/Shaders/Renderer/FidelityFX)
 set(hybrid_shader_output ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/CompiledShaders/HybridReflections)
 file(GLOB_RECURSE hybrid_shader_inputs CONFIGURE_DEPENDS ${hybrid_shader_dir}/*.h ${hybrid_shader_dir}/*.hlsl ${hybrid_shader_dir}/*.hlsli)
 
@@ -38,6 +38,6 @@ endforeach()
 add_hybrid_shader(spd DX12/spd/ffx_spd_downsample_pass.hlsl cs_6_6 CS ${component_flags} -DFFX_SPD_OPTION_DOWNSAMPLE_FILTER=1)
 
 add_custom_target(HybridReflectionsShaders DEPENDS ${hybrid_shader_outputs})
-add_dependencies(Renderer HybridReflectionsShaders)
-target_include_directories(Renderer PRIVATE ${hybrid_shader_output})
-set_target_properties(HybridReflectionsShaders PROPERTIES FOLDER "Horizon/Examples")
+add_dependencies(${ENGINE_RUNTIME} HybridReflectionsShaders)
+target_include_directories(${ENGINE_RUNTIME} PRIVATE ${hybrid_shader_output})
+set_target_properties(HybridReflectionsShaders PROPERTIES FOLDER "Horizon")

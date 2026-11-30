@@ -1,8 +1,8 @@
 #include "AssetTestFixtures.h"
-#include "../../Examples/Renderer/Source/RendererConstants.h"
-#include "../../Examples/Renderer/Source/ClusteredLighting.h"
-#include "../../Examples/Renderer/Source/DeferredLighting.h"
-#include "../../Examples/Renderer/Shaders/ClusterGrid.h"
+#include "../../Source/Runtime/Renderer/Private/RendererConstants.h"
+#include "../../Source/Runtime/Renderer/Private/ClusteredLighting.h"
+#include "../../Source/Runtime/Renderer/Private/DeferredLighting.h"
+#include "../../Source/Shaders/Renderer/ClusterGrid.h"
 #include <cmath>
 #include <d3d12sdklayers.h>
 
@@ -42,7 +42,7 @@ TEST_F(SceneAssetLoaderTest, LocalLightSourceRadiusBroadensSpecularAndPreservesD
 
 TEST_F(SceneAssetLoaderTest, ClusteredLightingKeepsLightsOverlappingFarPlane)
 {
-    const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path() / "../../Examples/Renderer/Shaders";
+    const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path() / "../../Source/Shaders/Renderer";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
     hz::RenderContext context({ .pAppName = "ClusteredLightingTest" });
     ClusteredLighting clusters(context);
@@ -72,7 +72,7 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingKeepsLightsOverlappingFarPlane)
 
 TEST_F(SceneAssetLoaderTest, ClusteredLightingFallsBackOnlyAboveVisibleLightLimit)
 {
-    const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path() / "../../Examples/Renderer/Shaders";
+    const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path() / "../../Source/Shaders/Renderer";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
     hz::RenderContext            context({ .pAppName = "ClusteredLightingTest" });
     ClusteredLighting            clusters(context);
@@ -126,7 +126,7 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
 {
     const std::filesystem::path tests = std::filesystem::path(__FILE__).parent_path();
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources,
-                             (tests / "../../Examples/Renderer/Shaders").string().c_str());
+                             (tests / "../../Source/Shaders/Renderer").string().c_str());
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, tests.string().c_str());
     hz::RenderContext context({ .pAppName = "ClusteredLightingTest", .enableGpuValidation = true });
     ClusteredLighting clusters(context);

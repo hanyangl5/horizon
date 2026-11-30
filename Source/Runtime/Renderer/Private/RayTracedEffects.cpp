@@ -37,7 +37,7 @@ hz::CVar        GRTAO("r.RayTracing.AO", true, "Ray-traced AO takes precedence o
 hz::CVar        GRTReflections("r.RayTracing.Reflections", false, "Ray-traced reflections.");
 static hz::CVar GRTAORadius("r.RayTracing.AO.Radius", 2.0f, 0.0001f, "Maximum occlusion ray distance in meters.");
 
-RayTracedEffects::RayTracedEffects(hz::RenderContext& Context): Context(Context), Supported(Context.SupportsRayTracing())
+RayTracedEffects::RayTracedEffects(hz::RenderContext& Context, RayTracingScene& Scene, const hz::GPUTexture& Noise): Context(Context), RayScene(Scene), BlueNoise(Noise), Supported(Context.SupportsRayTracing())
 {
     GHybridReflections.SetAvailable(Supported);
     GRTShadows.SetAvailable(Supported);
@@ -48,7 +48,6 @@ RayTracedEffects::RayTracedEffects(hz::RenderContext& Context): Context(Context)
     {
         return;
     }
-    RayScene = hz::MakeUnique<RayTracingScene>(Context);
     MaterialSampler = Context.CreateSampler();
     ShadowPipeline = Context.CreateComputePipeline({
         .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } }, .pFileName = "RTShadowAO.slang" },
@@ -69,30 +68,11 @@ RayTracedEffects::RayTracedEffects(hz::RenderContext& Context): Context(Context)
 
 RayTracedEffects::~RayTracedEffects() = default;
 
-bool RayTracedEffects::Load()
-{
-    if (!Supported)
-    {
-        return true;
-    }
-    if (!BlueNoise.IsValid())
-    {
-        BlueNoise = Context.LoadTexture(DirectoryShaderSources, "../Assets/blue_noise_128x128x64.dds");
-    }
-    MarkDirty();
-    if (!BlueNoise.IsValid() || BlueNoise.GetWidth() != 128 || BlueNoise.GetHeight() != 8192)
-    {
-        LOGF(Error, "Ray traced effects require Examples/Renderer/Assets/blue_noise_128x128x64.dds");
-        return false;
-    }
-    return true;
-}
-
 void RayTracedEffects::MarkDirty() { MarkedDirty = true; }
 
 void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
                                const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
-                               bool HybridEnabled)
+                               bool HybridEnabled, bool UpdateScene)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("RayTracedEffects::execute");
     if (!Supported)
@@ -122,10 +102,13 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
         MarkDirty();
     }
     AssetRevision = View.GpuScene.GetAssetTables().revision;
-    Commands.BeginGpuTimestamp("RT Acceleration Structures");
-    RayScene->Update(Commands, View, Draws);
-    Commands.EndGpuTimestamp();
-    const hz::GPUAccelerationStructure& TLAS = RayScene->GetSceneTLAS();
+    if (UpdateScene)
+    {
+        Commands.BeginGpuTimestamp("RT Acceleration Structures");
+        RayScene.Update(Commands, View, Draws);
+        Commands.EndGpuTimestamp();
+    }
+    const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
     const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
     auto        Index = [](const hz::GPUTexture* Texture) { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
     RTConstants                         Constants = {
@@ -203,7 +186,7 @@ void RayTracedEffects::ExecuteHybrid(hz::CommandList& Commands, hz::BufferSrv Fr
         Hybrid = hz::MakeUnique<HybridReflections>(Context);
     }
     const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
-    const hz::GPUAccelerationStructure& TLAS = RayScene->GetSceneTLAS();
+    const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
     Hybrid->Execute(Commands, HybridView, GBuffer, Lighting, { .Buffer = &DrawData, .Index = DrawData.GetSrvIndex() },
                     View.GpuScene.GetBuffers().materials, TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
                     Draws.GetDependencies(*Frame.Buffer, View), HybridDirty);

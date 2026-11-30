@@ -17,9 +17,8 @@
 #include "AssetPipeline/IAssetPipeline.h"
 #endif
 
-#include "RenderPasses.h"
+#include "Renderer/SceneRenderer.h"
 #if defined(HORIZON_EDITOR_MODE)
-#include "RendererConstants.h"
 #include "Editor/SceneInspector.h"
 #endif
 
@@ -123,7 +122,7 @@ private:
         SetResourceDirectoryPath(SystemFileIO, MountProject, DirectoryTextures, SceneDirectory);
         // The character's source directory, read only while cooking.
         SetResourceDirectoryPath(SystemFileIO, MountProject, DirectoryAnimations, CharacterDirectory);
-        SetResourceDirectoryPath(SystemFileIO, MountProject, DirectoryShaderSources, "Examples/Renderer/Shaders");
+        SetResourceDirectoryPath(SystemFileIO, MountProject, DirectoryShaderSources, "Source/Shaders/Renderer");
         // Compiled DXIL survives restarts here so a warm start skips the Slang front end.
         SetResourceDirectoryPath(SystemFileIO, MountSave0, DirectoryShaderBinaries, "ShaderCache");
         MakeDirectory(DirectoryShaderBinaries, "", true);
@@ -231,21 +230,17 @@ private:
     bool InitRenderPasses()
     {
 #if defined(HORIZON_EDITOR_MODE)
-        const ViewportGeometry Geometry = { .Shader = "InspectorGeometry.slang",
-                                            .DepthFormat = hz::Format::D24_UNORM_S8_UINT,
-                                            .BindingSlot = GeometryBindingSlot,
-                                            .DrawSlot = GeometryDrawSlot };
-        Inspector = hz::MakeUnique<SceneInspector>(pWindow->Handle, *World, *Types, CameraEntity, *Context, Geometry);
+        Inspector = hz::MakeUnique<SceneInspector>(pWindow->Handle, *World, *Types, CameraEntity, *Context);
 #endif
-        const RenderPassesDesc Desc = {
-            .Context = Context.Get(),
-            .Scene = Scene.Get(),
-            .AssetManager = AssetManager.Get(),
-            .Camera = Scene->FindCamera(CameraEntity),
-        };
-        Passes = hz::MakeUnique<RenderPasses>(Desc);
-        ASSERT(Passes);
-        return true;
+        const ResourceDirectory ProjectFiles = DirectoryMiddleware1;
+        SetResourceDirectoryPath(SystemFileIO, MountProject, ProjectFiles, ".");
+        const hz::RendererAssets Files = { .Directory = ProjectFiles,
+                                           .Prefiltered = "Assets/Cookbook/immenstadter_horn_2k_prefilter.ktx",
+                                           .Irradiance = "Assets/Cookbook/immenstadter_horn_2k_irradiance.ktx",
+                                           .BrdfLut = "Assets/Cookbook/brdfLUT.ktx",
+                                           .BlueNoise = "Examples/Renderer/Assets/blue_noise_128x128x64.dds" };
+        Passes = hz::InitSceneRenderer(*Context, *Scene, *AssetManager, Files);
+        return Passes != nullptr;
     }
 
 public:
@@ -257,6 +252,7 @@ public:
         {
             Context->WaitIdle();
         }
+        hz::ExitSceneRenderer(Passes);
         Passes = nullptr;
 #if defined(HORIZON_EDITOR_MODE)
         Inspector = nullptr;
@@ -289,13 +285,10 @@ public:
             LOGF(Error, "Failed to Resize RenderContext to %ux%u", Width, Height);
             return false;
         }
-        const int64_t Start = GetUSec(true);
 #if defined(HORIZON_EDITOR_MODE)
         Inspector->Picking.Cancel();
 #endif
-        const bool    Ready = Passes->Resize(Width, Height);
-        LOGF(Info, "Startup/Resize: targets and environment %.1f ms", (GetUSec(true) - Start) / 1000.0);
-        return Ready;
+        return true;
     }
     void Unload(ReloadDesc*) override { Context->WaitIdle(); }
     void Update(float DeltaTime) override
@@ -330,26 +323,20 @@ public:
             }
         }
 #endif
-        Passes->Update(DeltaTime);
+        PendingDeltaSeconds += DeltaTime;
     }
     const char* GetName() override { return "Renderer"; }
 
     void Draw() override
     {
-        const RecordedFrame Frame = Passes->Record();
-        if (!Frame.Commands)
-        {
-            return;
-        }
+        const hz::RenderView View = { .Camera = Scene->FindCamera(CameraEntity) };
+        hz::RenderOverlay Overlay{};
 #if defined(HORIZON_EDITOR_MODE)
-        Inspector->RecordOverlay(*Context, *Frame.Commands, *Frame.Backbuffer, Frame.Constants, Frame.View, Frame.Draws, Frame.Sampler,
-                                 Frame.Transparent, Frame.Jitter.X, Frame.Jitter.Y);
+        Overlay = Inspector->GetOverlay();
 #endif
-        const hz::SubmitHandle Submission = Context->Submit(*Frame.Commands, Frame.Backbuffer);
-#if defined(HORIZON_EDITOR_MODE)
-        Inspector->OnPresented(Submission);
-#endif
-        Passes->EndFrame(Submission);
+        if (!hz::RenderSceneView(*Passes, View, PendingDeltaSeconds, Overlay))
+            LOGF(Error, "Failed to render the scene view");
+        PendingDeltaSeconds = 0;
     }
 
 private:
@@ -498,7 +485,8 @@ private:
     hz::UniquePtr<hz::World>            World;
     hz::UniquePtr<hz::AnimationSystem>  Animation;
     hz::UniquePtr<hz::RenderScene>      Scene;
-    hz::UniquePtr<RenderPasses>         Passes;
+    hz::SceneRenderer*                  Passes = nullptr;
+    float                               PendingDeltaSeconds = 0;
 #if defined(HORIZON_EDITOR_MODE)
     hz::UniquePtr<SceneInspector>       Inspector;
 #endif

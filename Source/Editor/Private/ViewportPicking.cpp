@@ -18,6 +18,7 @@ void ViewportPicking::PreparePicking()
     }
     PickPipeline = Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                                 { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PickPS" } },
+                                                                    .sourceDirectory = EditorShaders,
                                                                     .pFileName = Geometry.Shader },
                                                     .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                                     .colorTargets = { { .Format = hz::Format::R32G32_UINT } },
@@ -118,6 +119,7 @@ void ViewportPicking::PrepareOutline(const hz::GPUTexture& Backbuffer)
         MaskPipeline =
             Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "MaskVS" },
                                                                          { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "MaskPS" } },
+                                                             .sourceDirectory = EditorShaders,
                                                              .pFileName = Geometry.Shader },
                                              .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                              .colorTargets = { { .Format = hz::Format::R8_UNORM } },

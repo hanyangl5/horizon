@@ -1,5 +1,5 @@
-#include "../../Examples/Renderer/Shaders/Common.slang"
-#include "../../Examples/Renderer/Shaders/DeferredLightCommon.slang"
+#include "../../Source/Shaders/Renderer/Common.slang"
+#include "../../Source/Shaders/Renderer/DeferredLightCommon.slang"
 
 cbuffer RootConstant0
 {

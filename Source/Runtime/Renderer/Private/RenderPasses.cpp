@@ -11,6 +11,7 @@
 #include "Profiler/IProfiler.h"
 #include "Scene/MeshAsset.h"
 #include "Scene/TextureAsset.h"
+#include "Core/IMemory.h"
 
 constexpr hz::Format DepthFormat = hz::Format::D24_UNORM_S8_UINT;
 constexpr hz::Format GBufferFormats[] = {
@@ -120,6 +121,8 @@ struct FrameInputs
     const Matrix4&       Pose;
     hz::FrameUpload&     Upload;
     uint32_t             FrameNumber;
+    bool                 WindowEncoding;
+    bool                 FirstView;
     bool                 Hybrid;
     const hz::SceneView& View;
     hz::GPUSampler&      LinearSampler;
@@ -184,7 +187,7 @@ static hz::FrameGraphTexture ViewportTexture(hz::FrameGraph* Graph, hz::Format F
                  .History = History });
 }
 
-void RenderPasses::BuildGraph()
+void hz::SceneRenderer::BuildGraph(RenderViewState& State)
 {
     using Use = hz::FrameGraphTextureUse;
     constexpr hz::FrameGraphAccess Read = hz::FrameGraphAccessRead;
@@ -192,8 +195,8 @@ void RenderPasses::BuildGraph()
     constexpr hz::FrameGraphAccess History = hz::FrameGraphAccessReadHistory;
     constexpr hz::FrameGraphAccess Write = hz::FrameGraphAccessWrite;
     constexpr hz::FrameGraphAccess Modify = hz::FrameGraphAccessModify;
-    hz::FrameGraph*                G = Graph;
-    RenderTargets&                 T = Targets;
+    hz::FrameGraph*                G = State.Graph;
+    RenderTargets&                 T = State.Targets;
     for (uint32_t Index = 0; Index < GBuffer::TextureCount; ++Index)
     {
         T.GBuffer[Index] = ViewportTexture(G, GBufferFormats[Index], GBufferNames[Index], true);
@@ -268,7 +271,7 @@ void RenderPasses::BuildGraph()
                                                                     .Flags = TEXTURE_CREATION_FLAG_FORCE_2D,
                                                                     .Name = "Renderer.HDR.AdaptedLuminance" },
                                                        .History = true });
-    T.Backbuffer = hz::ImportFrameGraphTexture(G, { .Name = "Backbuffer", .Output = true });
+    T.Output = hz::ImportFrameGraphTexture(G, { .Name = "View output", .Output = true });
     // GpuDrawList recreates its list buffers as the scene grows, so they stay outside the graph's resources; the import
     // only orders culling before the passes that draw from the lists.
     T.DrawLists = hz::ImportFrameGraphBuffer(G, { .Name = "DrawLists" });
@@ -279,19 +282,19 @@ void RenderPasses::BuildGraph()
     const hz::FrameGraphBufferUse ReadSkinned[] = { { T.SkinnedVertices, hz::FrameGraphAccessRead } };
     const hz::FrameGraphBufferUse ReadLists[] = { { T.DrawLists, hz::FrameGraphAccessRead },
                                                   { T.SkinnedVertices, hz::FrameGraphAccessRead } };
-    SkinningGraphPass = hz::AddFrameGraphPass(G,
-                                              {
-                                                  .Name = "Skinning",
-                                                  .Execute =
-                                                      [](const hz::FrameGraphContext& Pass, void* UserData)
-                                                  {
-                                                      const FrameInputs& Frame = Inputs(Pass);
-                                                      static_cast<SkinningPass*>(UserData)->Execute(Pass.Commands, *Frame.View.Skinning,
-                                                                                                    Frame.View.FrameIndex);
-                                                  },
-                                                  .UserData = SkinningCompute.Get(),
-                                                  .Buffers = WriteSkinned,
-                                              });
+    State.SkinningGraphPass = hz::AddFrameGraphPass(G,
+                                                    {
+                                                        .Name = "Skinning",
+                                                        .Execute =
+                                                            [](const hz::FrameGraphContext& Pass, void* UserData)
+                                                        {
+                                                            const FrameInputs& Frame = Inputs(Pass);
+                                                            static_cast<SkinningPass*>(UserData)->Execute(
+                                                                Pass.Commands, *Frame.View.Skinning, Frame.View.FrameIndex);
+                                                        },
+                                                        .UserData = SkinningCompute.Get(),
+                                                        .Buffers = WriteSkinned,
+                                                    });
     hz::AddFrameGraphPass(G,
                           {
                               .Name = "Culling",
@@ -307,7 +310,7 @@ void RenderPasses::BuildGraph()
     T.TileLightBitMasks = hz::AddFrameGraphBuffer(G, ClusteredLighting::GetTileMaskDesc());
     const hz::FrameGraphBufferUse WriteMasks[] = { { T.TileLightBitMasks, Write } };
     const hz::FrameGraphBufferUse ReadMasks[] = { { T.TileLightBitMasks, Optional } };
-    LightMaskPass =
+    State.LightMaskPass =
         hz::AddFrameGraphPass(G,
                               {
                                   .Name = "BuildLightTileMasks",
@@ -365,22 +368,22 @@ void RenderPasses::BuildGraph()
                               .Buffers = ReadLists,
                           });
     const Use GTAOUses[] = { { T.Depth, Read }, { T.GBuffer[1], Read }, { T.Occlusion, Write }, { T.OcclusionScratch, Write } };
-    GTAOGraphPass = hz::AddFrameGraphPass(G,
-                                          {
-                                              .Name = "GTAO",
-                                              .Execute =
-                                                  [](const hz::FrameGraphContext& Pass, void* UserData)
-                                              {
-                                                  const FrameInputs& Frame = Inputs(Pass);
-                                                  static_cast<GTAO*>(UserData)->Execute(
-                                                      Pass.Commands, Frame.Frame, *hz::GetFrameGraphTexture(Pass, Frame.Targets.Depth),
+    State.GTAOGraphPass = hz::AddFrameGraphPass(
+        G,
+        {
+            .Name = "GTAO",
+            .Execute =
+                [](const hz::FrameGraphContext& Pass, void* UserData)
+            {
+                const FrameInputs& Frame = Inputs(Pass);
+                static_cast<GTAO*>(UserData)->Execute(Pass.Commands, Frame.Frame, *hz::GetFrameGraphTexture(Pass, Frame.Targets.Depth),
                                                       *hz::GetFrameGraphTexture(Pass, Frame.Targets.GBuffer[1]),
                                                       *hz::GetFrameGraphTexture(Pass, Frame.Targets.Occlusion),
                                                       *hz::GetFrameGraphTexture(Pass, Frame.Targets.OcclusionScratch));
-                                              },
-                                              .UserData = GroundTruthAO.Get(),
-                                              .Textures = GTAOUses,
-                                          });
+            },
+            .UserData = GroundTruthAO.Get(),
+            .Textures = GTAOUses,
+        });
     const Use RTUses[] = { { T.GBuffer[1], Read },
                            { T.GBuffer[3], Read },
                            { T.Depth, Read },
@@ -393,7 +396,7 @@ void RenderPasses::BuildGraph()
                            { T.RTReflectionHistory, History },
                            { T.RTReflectionHistory, Write },
                            { T.RTPreviousDepth, Write } };
-    RayTracingPass = hz::AddFrameGraphPass(
+    State.RayTracingPass = hz::AddFrameGraphPass(
         G,
         {
             .Name = "Ray Tracing",
@@ -421,13 +424,14 @@ void RenderPasses::BuildGraph()
                                                                   { .NormalMaterial = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[1]),
                                                                     .Depth = hz::GetFrameGraphTexture(Pass, Targets.Depth),
                                                                     .Motion = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[3]) },
-                                                                  Frame.View, Frame.Draws, Lighting, RTTargets, Frame.Hybrid);
+                                                                  Frame.View, Frame.Draws, Lighting, RTTargets, Frame.Hybrid,
+                                                                  Frame.FirstView);
             },
-            .UserData = RayTracing.Get(),
+            .UserData = &State.RayTracing,
             .Textures = RTUses,
             .Buffers = ReadSkinned,
         });
-    HybridPass =
+    State.HybridPass =
         hz::AddFrameGraphPass(G,
                               { .Name = "Hybrid Reflections",
                                 .Execute =
@@ -448,7 +452,7 @@ void RenderPasses::BuildGraph()
                                     static_cast<RayTracedEffects*>(UserData)->ExecuteHybrid(Pass.Commands, Frame.Frame, GBuffer, Frame.View,
                                                                                             Frame.Draws, Light, View);
                                 },
-                                .UserData = RayTracing.Get(),
+                                .UserData = &State.RayTracing,
                                 .Buffers = ReadSkinned },
                               { { Read, { T.GBuffer[0], T.GBuffer[1], T.GBuffer[2], T.GBuffer[3], T.Depth, T.ShadowMap, T.RTResult } },
                                 { Write, { T.HybridReflection } } });
@@ -472,17 +476,18 @@ void RenderPasses::BuildGraph()
                               .UserData = Environment.Get(),
                               .Textures = EnvironmentUses,
                           });
-    HybridHistoryPass = hz::AddFrameGraphPass(G,
-                                              { .Name = "Hybrid Reflections Color History",
-                                                .Execute =
-                                                    [](const hz::FrameGraphContext& Pass, void* UserData)
-                                                {
-                                                    static_cast<RayTracedEffects*>(UserData)->StoreHybridSceneColor(
-                                                        Pass.Commands, *hz::GetFrameGraphTexture(Pass, Inputs(Pass).Targets.SceneColor));
-                                                },
-                                                .UserData = RayTracing.Get(),
-                                                .SideEffects = true },
-                                              { { Read, { T.SceneColor } } });
+    State.HybridHistoryPass =
+        hz::AddFrameGraphPass(G,
+                              { .Name = "Hybrid Reflections Color History",
+                                .Execute =
+                                    [](const hz::FrameGraphContext& Pass, void* UserData)
+                                {
+                                    static_cast<RayTracedEffects*>(UserData)->StoreHybridSceneColor(
+                                        Pass.Commands, *hz::GetFrameGraphTexture(Pass, Inputs(Pass).Targets.SceneColor));
+                                },
+                                .UserData = &State.RayTracing,
+                                .SideEffects = true },
+                              { { Read, { T.SceneColor } } });
     const Use                     TransparencyUses[] = { { T.Depth, Read },
                                                          { T.ShadowMap, Read },
                                                          { T.SceneColor, Read },
@@ -491,7 +496,7 @@ void RenderPasses::BuildGraph()
     const hz::FrameGraphBufferUse TransparencyBuffers[] = { { T.OITNodes, Write }, { T.OITCounters, Write } };
     const hz::FrameGraphBufferUse TransparencyAllBuffers[] = { TransparencyBuffers[0], TransparencyBuffers[1], ReadLists[0], ReadLists[1],
                                                                ReadMasks[0] };
-    TransparencyPass = hz::AddFrameGraphPass(
+    State.TransparencyPass = hz::AddFrameGraphPass(
         G,
         {
             .Name = "Transparency",
@@ -516,7 +521,7 @@ void RenderPasses::BuildGraph()
         });
     const Use TemporalUses[] = { { T.SceneColor, Read }, { T.TransparentColor, Optional }, { T.Depth, Read },
                                  { T.GBuffer[3], Read }, { T.TemporalColor, History },     { T.TemporalColor, Write } };
-    TemporalAAPass = hz::AddFrameGraphPass(
+    State.TemporalAAPass = hz::AddFrameGraphPass(
         G,
         {
             .Name = "Temporal AA",
@@ -549,7 +554,7 @@ void RenderPasses::BuildGraph()
     PostUses[PostUseCount++] = { T.SceneColor, Read };
     PostUses[PostUseCount++] = { T.TransparentColor, Optional };
     PostUses[PostUseCount++] = { T.TemporalColor, Optional };
-    PostUses[PostUseCount++] = { T.Backbuffer, Write };
+    PostUses[PostUseCount++] = { T.Output, Write };
     PostUses[PostUseCount++] = { T.Histogram, Write };
     for (hz::FrameGraphTexture Texture : T.BloomDown)
     {
@@ -588,20 +593,20 @@ void RenderPasses::BuildGraph()
                 const hz::GPUTexture& SceneColor = Temporal      ? *Temporal
                                                    : Transparent ? *Transparent
                                                                  : *hz::GetFrameGraphTexture(Pass, Targets.SceneColor);
-                static_cast<PostEffects*>(UserData)->Execute(Pass.Commands, SceneColor, *hz::GetFrameGraphTexture(Pass, Targets.Backbuffer),
-                                                             Frame.DeltaSeconds, PostTargets);
+                static_cast<PostEffects*>(UserData)->Execute(Pass.Commands, SceneColor, *hz::GetFrameGraphTexture(Pass, Targets.Output),
+                                                             Frame.DeltaSeconds, PostTargets, Frame.WindowEncoding);
             },
-            .UserData = PostProcessing.Get(),
+            .UserData = &State.PostProcessing,
             .Textures = PostUses,
         });
 }
 
-RenderPasses::RenderPasses(const RenderPassesDesc& Desc):
-    Context(*Desc.Context), Scene(*Desc.Scene), Assets(*Desc.AssetManager), CameraId(Desc.Camera), Draws(Context),
-    Upload(Context, FrameCount), GpuSceneData(Scene, Assets, Context, { .frameCount = FrameCount }),
-    Skinning(Scene, Assets, Context, { .FrameCount = FrameCount })
+hz::SceneRenderer::SceneRenderer(RenderContext& RenderContext, RenderScene& RenderScene, AssetManager& AssetManager):
+    Context(RenderContext), Scene(RenderScene), Assets(AssetManager), Draws(Context),
+    GpuSceneData(Scene, Assets, Context, { .frameCount = FrameCount }), Skinning(Scene, Assets, Context, { .FrameCount = FrameCount }),
+    RayScene(Context)
 {
-    ASSERT(Context.IsValid() && CameraId.IsValid());
+    ASSERT(Context.IsValid());
     Culling = hz::MakeUnique<FrustumCulling>(Context);
     SkinningCompute = hz::MakeUnique<SkinningPass>(Context);
     GBufferPass = hz::MakeUnique<GBuffer>(Context);
@@ -610,48 +615,37 @@ RenderPasses::RenderPasses(const RenderPassesDesc& Desc):
     GroundTruthAO = hz::MakeUnique<GTAO>(Context);
     Environment = hz::MakeUnique<EnvironmentPass>(Context, DeferredLighting::ColorFormat);
     Shadows = hz::MakeUnique<ShadowMap>(Context);
-    PostProcessing = hz::MakeUnique<PostEffects>(Context);
     Transparency = hz::MakeUnique<::Transparency>(Context);
-    RayTracing = hz::MakeUnique<RayTracedEffects>(Context);
     Antialiasing = hz::MakeUnique<TemporalAA>(Context);
-    Graph = hz::InitFrameGraph(&Context);
-    BuildGraph();
 
     LinearSampler = Context.CreateSampler({ .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE });
 }
 
-RenderPasses::~RenderPasses() { hz::ExitFrameGraph(Graph); }
+hz::SceneRenderer::~SceneRenderer() { Views.Clear(); }
 
-bool RenderPasses::Resize(uint32_t Width, uint32_t Height)
+bool hz::SceneRenderer::Load(const RendererAssets& Files)
 {
-    if (!Width || !Height)
+    if (Context.SupportsRayTracing())
     {
-        return true;
+        if (Files.BlueNoise)
+        {
+            Noise = Context.LoadTexture(Files.Directory, Files.BlueNoise);
+        }
+        if (!Noise.IsValid() || Noise.GetWidth() != 128 || Noise.GetHeight() != 8192)
+        {
+            LOGF(Error, "Renderer requires a 128 x 8192 blue noise texture");
+            return false;
+        }
     }
-
-    if (!Environment->IsValid() && !Environment->Load({ .Directory = DirectoryShaderSources,
-                                                        .Prefiltered = "../../../Assets/Cookbook/immenstadter_horn_2k_prefilter.ktx",
-                                                        .Irradiance = "../../../Assets/Cookbook/immenstadter_horn_2k_irradiance.ktx",
-                                                        .BrdfLut = "../../../Assets/Cookbook/brdfLUT.ktx" }))
+    if (!Environment->Load(
+            { .Directory = Files.Directory, .Prefiltered = Files.Prefiltered, .Irradiance = Files.Irradiance, .BrdfLut = Files.BrdfLut }))
     {
         return false;
     }
-    if (!RayTracing->Load())
-    {
-        return false;
-    }
-    PostProcessing->Resize();
-    if (!hz::ResizeFrameGraph(Graph, Width, Height))
-    {
-        LOGF(Error, "Cannot compile the frame graph for %ux%u", Width, Height);
-        return false;
-    }
-
-    Scene.MarkDirty();
+    Views.PushBack(MakeUnique<RenderViewState>(Context, RayScene, Noise, FrameCount));
+    BuildGraph(*Views[0]);
     return true;
 }
-
-void RenderPasses::Update(float FrameDeltaSeconds) { PendingDeltaSeconds += FrameDeltaSeconds; }
 
 static Matrix4 CameraViewProjection(const Matrix4& Pose, const hz::Camera& Lens, float AspectInverse, TemporalJitter Jitter)
 {
@@ -663,58 +657,42 @@ static Matrix4 CameraViewProjection(const Matrix4& Pose, const hz::Camera& Lens,
     return Projection * inverse(Pose);
 }
 
-RecordedFrame RenderPasses::Record()
+void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target, CommandList& Commands, const SceneView& View,
+                               float DeltaSeconds, bool FirstView, bool WindowEncoding, const RenderOverlay* Overlay)
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("RenderPasses::execute");
-    const uint32_t       FrameIndex = NextFrame;
-    const hz::SceneView  View = { .Scene = Scene,
-                                  .GpuScene = GpuSceneData,
-                                  .Assets = Assets,
-                                  .FrameIndex = FrameIndex,
-                                  .Skinning = &Skinning };
-    RecordedFrame        Output = { .View = View, .Draws = Draws, .Sampler = GBufferPass->Sampler };
-    if (Context.IsSuspended())
-    {
-        PendingDeltaSeconds = 0.0f;
-        return Output;
-    }
-    // Both rings retire on the same submissions. Waiting for the upload partition also frees scene staging.
+    const uint32_t       FrameIndex = View.FrameIndex;
+    FrameUpload&         Upload = State.Upload;
+    FrameGraph*          Graph = State.Graph;
+    const RenderTargets& Targets = State.Targets;
     Upload.BeginFrame(FrameIndex);
-    const bool SceneReady = GpuSceneData.BeginFrame(GClusteredLighting.GetBool());
-    ASSERT(SceneReady);
-    NextFrame = (NextFrame + 1) % FrameCount;
-    const hz::RenderCamera* Camera = Scene.GetCamera(CameraId);
+    const hz::RenderCamera* Camera = Scene.GetCamera(State.CameraId);
     ASSERT(Camera);
     const hz::RenderCamera& CameraState = *Camera;
-    const float             AspectInverse = (float)Context.GetHeight() / (float)Context.GetWidth();
+    const float             AspectInverse = (float)Target.GetHeight() / (float)Target.GetWidth();
     const TemporalJitter    Jitter =
-        GTemporalAA.GetBool() ? TemporalAA::GetJitter(FrameNumber, Context.GetWidth(), Context.GetHeight()) : TemporalJitter{};
-    if (GTemporalAA.GetBool() && !TemporalAAWasEnabled)
+        GTemporalAA.GetBool() ? TemporalAA::GetJitter(FrameNumber, Target.GetWidth(), Target.GetHeight()) : TemporalJitter{};
+    if (GTemporalAA.GetBool() && !State.TemporalAAWasEnabled)
     {
         hz::InvalidateFrameGraphHistory(Graph, Targets.TemporalColor);
     }
     const Matrix4        Current = CameraViewProjection(CameraState.current, CameraState.lens, AspectInverse, Jitter);
     const FrameData      FrameValues = { .ViewProjection = Current,
-                                         .PreviousViewProjection =
-                                             CameraViewProjection(CameraState.previous, CameraState.previousLens, AspectInverse, PreviousJitter),
+                                         .PreviousViewProjection = CameraViewProjection(CameraState.previous, CameraState.previousLens,
+                                                                                        AspectInverse, State.PreviousJitter),
                                          .InverseViewProjection = inverse(Current),
                                          .Eye = CameraState.current.getCol3(),
                                          .Near = CameraState.lens.nearPlane,
                                          .Far = CameraState.lens.farPlane,
-                                         .Width = Context.GetWidth(),
-                                         .Height = Context.GetHeight() };
+                                         .Width = Target.GetWidth(),
+                                         .Height = Target.GetHeight() };
     const hz::BufferSrv  Frame = Upload.UploadStructured(&FrameValues, sizeof(FrameValues));
     ASSERT(Frame.IsValid());
-    Output.Constants = Frame;
-    hz::CommandList& Commands = Context.AcquireCommandList();
-    Skinning.Prepare(FrameIndex);
-    Draws.Prepare(View);
     // Frame shape the passes depend on.
-    const bool RayTracingReady = RayTracing->IsSupported();
+    const bool                 RayTracingReady = State.RayTracing.IsSupported();
     LightingFrameData          LightingData = { .RTShadowEnabled = 0,
                                                 .RTAOEnabled = RayTracingReady && GRTAO.GetBool() ? 1u : 0u,
                                                 .EnvironmentMipCount = Environment->GetPrefilteredMipCount(),
-                                                .RTAOPower = RayTracing->Settings.AOPower };
+                                                .RTAOPower = State.RayTracing.Settings.AOPower };
     const hz::GpuSceneBuffers& SceneBuffers = GpuSceneData.GetBuffers();
     const hz::Span<uint32_t>   ActiveLights = Scene.GetActiveLights();
     LightingData.LocalLightCount = GpuSceneData.GetActiveLocalLightCount();
@@ -777,32 +755,45 @@ RecordedFrame RenderPasses::Record()
     LightingData.HybridReflectionsEnabled = RayTracingReady && GHybridReflections.GetBool();
     const hz::BufferSrv LightFrame = Upload.UploadStructured(&LightingData, sizeof(LightingData));
     ASSERT(LightFrame.IsValid());
-    ++FrameNumber;
-    GpuSceneData.Upload(Commands, Clustered ? Clusters->GetLightIndices() : hz::Span<uint32_t>{});
+    const Span<uint32_t> Indices = Clustered ? Clusters->GetLightIndices() : Span<uint32_t>{};
+    if (FirstView)
+    {
+        GpuSceneData.Upload(Commands, Indices);
+    }
+    else if (Indices.Count)
+    {
+        uint32_t       Offset;
+        const uint32_t Bytes = Indices.Count * sizeof(uint32_t);
+        const bool     Written = Upload.Upload(Indices.Data, Bytes, Offset);
+        ASSERT(Written);
+        Commands.CopyBuffer(SceneBuffers.activeLocalLights, uint64_t(LightingData.LocalLightCount) * sizeof(uint32_t), Upload.GetBuffer(),
+                            Offset, Bytes);
+    }
     const hz::GPUBuffer* Masks = LightingData.ClusterLightingTileLightBitMasksIndex != UINT32_MAX ? &TileMasks : nullptr;
-    hz::SetFrameGraphPassEnabled(Graph, LightMaskPass, Masks != nullptr);
+    hz::SetFrameGraphPassEnabled(Graph, State.LightMaskPass, Masks != nullptr);
     // Ray traced AO replaces the screen space term.
-    hz::SetFrameGraphPassEnabled(Graph, GTAOGraphPass, GGTAO.GetBool() && !LightingData.RTAOEnabled);
+    hz::SetFrameGraphPassEnabled(Graph, State.GTAOGraphPass, GGTAO.GetBool() && !LightingData.RTAOEnabled);
     hz::SetFrameGraphPassEnabled(
-        Graph, RayTracingPass,
+        Graph, State.RayTracingPass,
         RayTracingReady && (LightingData.RTShadowEnabled || GRTAO.GetBool() || GRTReflections.GetBool() || GHybridReflections.GetBool()));
-    hz::SetFrameGraphPassEnabled(Graph, HybridHistoryPass, RayTracingReady && GHybridReflections.GetBool());
-    hz::SetFrameGraphPassEnabled(Graph, HybridPass, RayTracingReady && GHybridReflections.GetBool());
-    hz::SetFrameGraphPassEnabled(Graph, TransparencyPass, GTransparency.GetBool());
-    hz::SetFrameGraphPassEnabled(Graph, TemporalAAPass, GTemporalAA.GetBool());
-    const hz::GPUTexture& Backbuffer = Context.GetCurrentBackbuffer();
-    hz::SetFrameGraphTextureImport(Graph, Targets.Backbuffer, &Backbuffer);
+    hz::SetFrameGraphPassEnabled(Graph, State.HybridHistoryPass, RayTracingReady && GHybridReflections.GetBool());
+    hz::SetFrameGraphPassEnabled(Graph, State.HybridPass, RayTracingReady && GHybridReflections.GetBool());
+    hz::SetFrameGraphPassEnabled(Graph, State.TransparencyPass, GTransparency.GetBool());
+    hz::SetFrameGraphPassEnabled(Graph, State.TemporalAAPass, GTemporalAA.GetBool());
+    hz::SetFrameGraphTextureImport(Graph, Targets.Output, &Target);
     // Stands for all of this frame's lists; passes fetch the individual lists from the draw list itself.
     hz::SetFrameGraphBufferImport(Graph, Targets.DrawLists, &Draws.GetCommands(FrameIndex, Draws.GetOpaqueList()));
     // Stands for every skinned stream; the passes fetch the streams through the draw list.
     hz::SetFrameGraphBufferImport(Graph, Targets.SkinnedVertices, Frame.Buffer);
-    hz::SetFrameGraphPassEnabled(Graph, SkinningGraphPass, Skinning.GetJobCount() > 0);
+    hz::SetFrameGraphPassEnabled(Graph, State.SkinningGraphPass, FirstView && Skinning.GetJobCount() > 0);
     FrameInputs Inputs = { .Draws = Draws,
                            .Frame = Frame,
                            .Camera = FrameValues,
                            .Pose = CameraState.current,
                            .Upload = Upload,
                            .FrameNumber = FrameNumber,
+                           .WindowEncoding = WindowEncoding,
+                           .FirstView = FirstView,
                            .Hybrid = RayTracingReady && GHybridReflections.GetBool(),
                            .View = View,
                            .LinearSampler = LinearSampler,
@@ -818,7 +809,7 @@ RecordedFrame RenderPasses::Record()
                                          .LocalLights = LightingData.LocalLightCount ? &SceneBuffers.localLights : nullptr,
                                          .ActiveLocalLights = LightingData.LocalLightCount ? &SceneBuffers.activeLocalLights : nullptr,
                                          .TileLightBitMasks = Masks },
-                           .DeltaSeconds = PendingDeltaSeconds,
+                           .DeltaSeconds = DeltaSeconds,
                            .EnvironmentIntensity = LightingData.EnvironmentIntensity,
                            .EnvironmentTint = LightingData.EnvironmentTint,
                            .SkyRotation = SkyRotation,
@@ -826,20 +817,185 @@ RecordedFrame RenderPasses::Record()
                            .RayTracedReflection = RayTracingReady && GRTReflections.GetBool(),
                            .TemporalAAEnabled = GTemporalAA.GetBool(),
                            .Jitter = Jitter,
-                           .PreviousJitter = PreviousJitter };
+                           .PreviousJitter = State.PreviousJitter };
     hz::ExecuteFrameGraph(Graph, Commands, &Inputs);
-    PendingDeltaSeconds = 0.0f;
-    Output.Commands = &Commands;
-    Output.Backbuffer = &Backbuffer;
-    Output.Jitter = Jitter;
-    Output.Transparent = GTransparency.GetBool();
-    PreviousJitter = Jitter;
-    TemporalAAWasEnabled = GTemporalAA.GetBool();
-    return Output;
+
+    if (Overlay && Overlay->Record)
+    {
+        Overlay->Record(Overlay->UserData, Context, Commands, Target, Frame, View, Draws, GBufferPass->Sampler, GTransparency.GetBool(),
+                        Jitter.X, Jitter.Y);
+    }
+    State.PreviousJitter = Jitter;
+    State.TemporalAAWasEnabled = GTemporalAA.GetBool();
 }
 
-void RenderPasses::EndFrame(hz::SubmitHandle Submission)
+hz::SceneRenderer* hz::InitSceneRenderer(RenderContext& Context, RenderScene& Scene, AssetManager& Assets, const RendererAssets& Files)
 {
-    Upload.EndFrame(Submission);
+    SceneRenderer* Renderer = MemNew(SceneRenderer, Context, Scene, Assets);
+    if (!Renderer->Load(Files))
+    {
+        MemDelete(Renderer);
+        return nullptr;
+    }
+    return Renderer;
+}
+
+void hz::ExitSceneRenderer(SceneRenderer* Renderer)
+{
+    if (Renderer)
+    {
+        MemDelete(Renderer);
+    }
+}
+
+bool hz::RenderSceneView(SceneRenderer& Renderer, const RenderView& View, float DeltaSeconds, const RenderOverlay& Overlay)
+{
+    return Renderer.Render({ &View, 1 }, DeltaSeconds, Overlay);
+}
+
+bool hz::RenderSceneViews(SceneRenderer& Renderer, Span<const RenderView> Views, float DeltaSeconds, const RenderOverlay& Overlay)
+{
+    return Renderer.Render(Views, DeltaSeconds, Overlay);
+}
+
+bool hz::SceneRenderer::Prepare(RenderViewState& State, const RenderView& View, const GPUTexture& Target)
+{
+    if (View.PresentToWindow && View.Target)
+    {
+        if (Target.GetFormat() != Context.GetColorFormat() || Target.GetSrvIndex() == UINT32_MAX)
+        {
+            return false;
+        }
+        if (!PresentPipeline.IsValid() || PresentFormat != Context.GetColorFormat())
+        {
+            PresentFormat = Context.GetColorFormat();
+            PresentPipeline =
+                Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
+                                                                             { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
+                                                                 .pFileName = "Present.slang" },
+                                                 .colorTargets = { { .Format = PresentFormat } },
+                                                 .Name = "Renderer.Present" });
+            if (!PresentPipeline.IsValid())
+            {
+                return false;
+            }
+        }
+    }
+    if (!ResizeFrameGraph(State.Graph, Target.GetWidth(), Target.GetHeight()))
+    {
+        return false;
+    }
+    State.PostProcessing.Resize(Target.GetFormat());
+    if (State.CameraId != View.Camera)
+    {
+        for (FrameGraphTexture History : { State.Targets.TemporalColor, State.Targets.RTHistory, State.Targets.RTReflectionHistory,
+                                           State.Targets.RTPreviousDepth, State.Targets.AdaptedLuminance })
+        {
+            InvalidateFrameGraphHistory(State.Graph, History);
+        }
+        State.CameraId = View.Camera;
+        State.RayTracing.MarkDirty();
+        State.PreviousJitter = {};
+    }
+    return true;
+}
+
+bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeconds, const RenderOverlay& Overlay)
+{
+    if (!Requested.Count)
+    {
+        return true;
+    }
+    const RenderView& Last = Requested.Data[Requested.Count - 1];
+    const bool        Present = !Last.Target || Last.PresentToWindow;
+    if (Present && Context.IsSuspended())
+    {
+        return true;
+    }
+    for (uint32_t I = 0; I < Requested.Count; ++I)
+    {
+        const RenderView& View = Requested.Data[I];
+        if (!View.Camera.IsValid() || (View.Target && (!View.Target->IsValid() || !View.Target->GetRenderTarget())) ||
+            (I + 1 != Requested.Count && (!View.Target || View.PresentToWindow)))
+        {
+            return false;
+        }
+    }
+    if (Submissions[NextFrame].IsValid())
+    {
+        Context.Wait(Submissions[NextFrame]);
+    }
+    if (!GpuSceneData.BeginFrame(GClusteredLighting.GetBool()))
+    {
+        return false;
+    }
+    for (uint32_t I = 0; I < Requested.Count; ++I)
+    {
+        if (!Scene.GetCamera(Requested.Data[I].Camera))
+        {
+            GpuSceneData.CancelFrame();
+            return false;
+        }
+    }
+    const GPUTexture* Backbuffer = Present ? &Context.GetCurrentBackbuffer() : nullptr;
+    while (Views.Size() > Requested.Count)
+    {
+        Views.PopBack();
+    }
+    for (uint32_t I = 0; I < Requested.Count; ++I)
+    {
+        if (I == Views.Size())
+        {
+            Views.PushBack(MakeUnique<RenderViewState>(Context, RayScene, Noise, FrameCount));
+            BuildGraph(*Views[I]);
+        }
+        const RenderView& View = Requested.Data[I];
+        if (!Prepare(*Views[I], View, View.Target ? *View.Target : *Backbuffer))
+        {
+            GpuSceneData.CancelFrame();
+            return false;
+        }
+    }
+    CommandList&    Commands = Context.AcquireCommandList();
+    const SceneView SceneFrame = { .Scene = Scene,
+                                   .GpuScene = GpuSceneData,
+                                   .Assets = Assets,
+                                   .FrameIndex = NextFrame,
+                                   .Skinning = &Skinning };
+    Skinning.Prepare(NextFrame);
+    Draws.Prepare(SceneFrame);
+    ++FrameNumber;
+    for (uint32_t I = 0; I < Requested.Count; ++I)
+    {
+        const RenderView& View = Requested.Data[I];
+        const GPUTexture& Target = View.Target ? *View.Target : *Backbuffer;
+        Record(*Views[I], Target, Commands, SceneFrame, DeltaSeconds, I == 0, !View.Target || View.PresentToWindow,
+               I + 1 == Requested.Count ? &Overlay : nullptr);
+    }
+    const GPUTexture& Target = Last.Target ? *Last.Target : *Backbuffer;
+    if (Backbuffer && Backbuffer != &Target)
+    {
+        Commands.BeginRendering(
+            { .colorAttachments = { { .pTexture = Backbuffer, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
+            { .sampledTextures = { &Target } });
+        Commands.SetViewport(0, 0, (float)Backbuffer->GetWidth(), (float)Backbuffer->GetHeight());
+        Commands.SetScissor(0, 0, Backbuffer->GetWidth(), Backbuffer->GetHeight());
+        Commands.SetPipeline(PresentPipeline);
+        Commands.SetRootConstant({ Target.GetSrvIndex(), LinearSampler.GetIndex() });
+        Commands.Draw(3);
+        Commands.EndRendering();
+    }
+    const SubmitHandle Submission = Context.Submit(Commands, Backbuffer);
+    for (const UniquePtr<RenderViewState>& State : Views)
+    {
+        State->Upload.EndFrame(Submission);
+    }
     GpuSceneData.EndFrame(Submission);
+    Submissions[NextFrame] = Submission;
+    NextFrame = (NextFrame + 1) % FrameCount;
+    if (Overlay.Submitted)
+    {
+        Overlay.Submitted(Overlay.UserData, Submission);
+    }
+    return true;
 }

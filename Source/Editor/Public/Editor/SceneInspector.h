@@ -4,6 +4,7 @@
 #include "Core/IMath.h"
 #include "Core/IUniquePtr.h"
 #include "Scene/World.h"
+#include "Renderer/SceneRenderer.h"
 
 struct WindowHandle;
 
@@ -11,7 +12,8 @@ class SceneInspector
 {
 public:
     SceneInspector(const WindowHandle& Owner, hz::World& World, const hz::TypeRegistry& Types, hz::Entity Camera,
-                   hz::RenderContext& Context, const ViewportGeometry& Geometry);
+                   hz::RenderContext& Context);
+    hz::RenderOverlay GetOverlay();
     ~SceneInspector();
 
     ViewportPicking  Picking;
