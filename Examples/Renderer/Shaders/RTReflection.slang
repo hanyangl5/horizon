@@ -47,7 +47,6 @@ void rayGenMain()
     const float Roughness = Properties.x;
     float3 Direction = reflect(-ViewDir, N);
     float Weight = 1.0;
-    if (Roughness > 1.0 / 255.0)
     {
         const float3x3 Basis = GetTangentBasis(N);
         const float3 V = mul(Basis, ViewDir);
@@ -58,15 +57,9 @@ void rayGenMain()
         }
 
         float2 Random;
-        if (BlueNoiseIndex != INVALID_TEXTURE)
-        {
-            Texture2D<float2> BlueNoise = ResourceDescriptorHeap[BlueNoiseIndex];
-            Random = clamp(GetBlueNoiseVec2(BlueNoise, Pixel, FrameNumber), 0.5 / 65536.0, 1.0 - 0.5 / 65536.0);
-        }
-        else
-        {
-            Random = (float2(Rand3DPCG16(int3(Pixel, FrameNumber)).xy) + 0.5) / 65536.0;
-        }
+        Texture2D<float2> BlueNoise = ResourceDescriptorHeap[BlueNoiseIndex];
+        Random = clamp(GetBlueNoiseVec2(BlueNoise, Pixel, FrameNumber), 0.5 / 65536.0, 1.0 - 0.5 / 65536.0);
+
         const float Alpha = max(Pow2(Roughness), sqrt(2e-6));
         const float4 Sample = ImportanceSampleVisibleGGX(Random, Alpha, V);
         const float3 L = reflect(-V, Sample.xyz);
