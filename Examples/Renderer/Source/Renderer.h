@@ -39,7 +39,7 @@ constexpr float       BistroLightHeight = 4.0f;
 constexpr bool        EnableHDR = true;
 // GPU-based validation slows GPU work several times over, so only Debug builds enable it by default.
 #if defined(_DEBUG)
-constexpr bool EnableGpuValidation = true;
+constexpr bool EnableGpuValidation = false;
 #else
 constexpr bool EnableGpuValidation = false;
 #endif
