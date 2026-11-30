@@ -119,8 +119,8 @@ float4 PSMain(PSInput Input): SV_Target0
     const float3                        WorldPos = ReconstructWorldPosition(Input.Uv, Depth, Frame[0].InverseViewProjection);
     int2             Size;
     DepthTexture.GetDimensions(Size.x, Size.y);
-    RTUpsample Upsample;
-    if (RtShadowAOIndex != INVALID_TEXTURE || RtReflectionIndex != INVALID_TEXTURE)
+    RTUpsample Upsample = (RTUpsample)0;
+    if (RtShadowAOIndex != INVALID_TEXTURE || (RtReflectionIndex != INVALID_TEXTURE && Light.HybridReflectionsEnabled == 0))
     {
         Texture2D<float4> Traced = ResourceDescriptorHeap[RtShadowAOIndex != INVALID_TEXTURE ? RtShadowAOIndex : RtReflectionIndex];
         int2              LowSize;
@@ -165,7 +165,12 @@ float4 PSMain(PSInput Input): SV_Target0
     const float3 V = normalize(Frame[0].Eye.xyz - WorldPos);
     FIndirectLighting Indirect = EvaluateIndirectLighting(GBuffer.DiffuseColor, GBuffer.SpecularColor, GBuffer.Roughness, GBuffer.WorldNormal, V,
                                                            AO, Light, Bindings, true);
-    if (RtReflectionIndex != INVALID_TEXTURE && GBuffer.Roughness < RTReflectionMaxRoughness)
+    if (RtReflectionIndex != INVALID_TEXTURE && Light.HybridReflectionsEnabled != 0)
+    {
+        Texture2D<float4> Reflection = ResourceDescriptorHeap[RtReflectionIndex];
+        Indirect.Specular = Reflection.Load(Pixel).rgb;
+    }
+    else if (RtReflectionIndex != INVALID_TEXTURE && GBuffer.Roughness < RTReflectionMaxRoughness)
     {
         Texture2D<float4> Reflection = ResourceDescriptorHeap[RtReflectionIndex];
         float3            Reflected = 0.0;

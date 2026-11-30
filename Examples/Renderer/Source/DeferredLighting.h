@@ -29,6 +29,7 @@ struct alignas(16) LightingFrameData
     float                  MainSpecularScale = 1;
     uint32_t               MainExcludedPasses = 0;
     uint32_t               ClusterLightingZBinsOffset = 0;
+    uint32_t               HybridReflectionsEnabled = 0;
     Vector4                ClusterLightingClipW = Vector4(0.0f);
     float                  ClusterLightingBinScale = 0;
     uint32_t               ClusterLightingTilesX = 0;

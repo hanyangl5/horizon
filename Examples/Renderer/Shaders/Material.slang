@@ -1,5 +1,4 @@
 #pragma once
-#include "Common.slang"
 
 // Matches the asset tables uploaded by GpuScene.
 struct GpuMaterialData

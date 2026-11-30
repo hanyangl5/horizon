@@ -29,6 +29,8 @@ struct RayTracedEffectsSettings
 
 class RayTracingScene;
 class ScreenSpaceDenoise;
+class HybridReflections;
+struct HybridReflectionView;
 
 // Viewport-sized resources of the ray traced effects. History and PreviousDepth are written this frame; the Previous*
 // copies hold last frame's, valid only when HistoryValid is set.
@@ -66,7 +68,11 @@ public:
 
     void MarkDirty();
     void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
-                 const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets);
+                 const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
+                 bool HybridEnabled = false);
+    void StoreHybridSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color);
+    void ExecuteHybrid(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
+                       const hz::GpuDrawList& Draws, const LightingResources& Lighting, const HybridReflectionView& HybridView);
     bool IsSupported() const { return Supported; }
     RayTracedEffectsSettings Settings;
 
@@ -74,6 +80,7 @@ private:
     hz::RenderContext&                Context;
     hz::UniquePtr<RayTracingScene>    RayScene;
     hz::UniquePtr<ScreenSpaceDenoise> Denoiser;
+    hz::UniquePtr<HybridReflections>  Hybrid;
     hz::GPUPipeline                   ShadowPipeline;
     hz::GPURayTracingPipeline         ReflectionPipeline;
     hz::GPUSampler                    MaterialSampler;
@@ -85,6 +92,7 @@ private:
         bool                     AO;
         bool                     Reflections;
         float                    AORadius;
+        bool                     Hybrid;
         bool                     operator==(const HistorySettings&) const = default;
     };
     HistorySettings PreviousSettings{};
@@ -92,4 +100,5 @@ private:
     uint64_t        AssetRevision = 0;
     bool            MarkedDirty = true;
     bool            Supported = false;
+    bool            HybridDirty = true;
 };

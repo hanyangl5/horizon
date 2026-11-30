@@ -56,6 +56,7 @@ struct RenderTargets
     hz::FrameGraphTexture RTResult;
     hz::FrameGraphTexture RTScratch;
     hz::FrameGraphTexture RTReflection;
+    hz::FrameGraphTexture HybridReflection;
     hz::FrameGraphTexture RTReflectionHistory;
     hz::FrameGraphTexture RTHistory;
     hz::FrameGraphTexture RTPreviousDepth;
@@ -131,6 +132,8 @@ private:
     hz::FrameGraphPass                     LightMaskPass;
     hz::FrameGraphPass                     GTAOGraphPass;
     hz::FrameGraphPass                     RayTracingPass;
+    hz::FrameGraphPass                     HybridPass;
+    hz::FrameGraphPass                     HybridHistoryPass;
     hz::FrameGraphPass                     TransparencyPass;
     hz::FrameGraphPass                     TemporalAAPass;
     TemporalJitter                         PreviousJitter = TemporalJitter{};

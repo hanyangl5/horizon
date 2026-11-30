@@ -88,6 +88,7 @@ enum class ShaderLanguage
     Auto,
     HLSL,
     Slang,
+    DXIL,
 };
 
 struct ShaderDesc

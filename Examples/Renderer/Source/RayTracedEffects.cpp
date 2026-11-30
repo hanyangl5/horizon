@@ -1,6 +1,7 @@
 #include "RayTracedEffects.h"
 #include "Profiler/IProfiler.h"
 #include "RayTracingScene.h"
+#include "HybridReflections.h"
 #include "ScreenSpaceDenoise.h"
 
 // Mirrors the RootConstant0 block of RTShadowAO.slang field for field.
@@ -38,6 +39,7 @@ static hz::CVar GRTAORadius("r.RayTracing.AO.Radius", 2.0f, 0.0001f, "Maximum oc
 
 RayTracedEffects::RayTracedEffects(hz::RenderContext& Context): Context(Context), Supported(Context.SupportsRayTracing())
 {
+    GHybridReflections.SetAvailable(Supported);
     GRTShadows.SetAvailable(Supported);
     GRTAO.SetAvailable(Supported);
     GRTReflections.SetAvailable(Supported);
@@ -89,7 +91,8 @@ bool RayTracedEffects::Load()
 void RayTracedEffects::MarkDirty() { MarkedDirty = true; }
 
 void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
-                               const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets)
+                               const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
+                               bool HybridEnabled)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("RayTracedEffects::execute");
     if (!Supported)
@@ -107,7 +110,8 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
                                       .Shadows = Lighting.TraceShadows,
                                       .AO = GRTAO.GetBool(),
                                       .Reflections = GRTReflections.GetBool(),
-                                      .AORadius = GRTAORadius.GetFloat() };
+                                      .AORadius = GRTAORadius.GetFloat(),
+                                      .Hybrid = HybridEnabled };
     if (!(Current == PreviousSettings))
     {
         MarkDirty();
@@ -164,6 +168,12 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     Denoiser->DenoiseShadowAO(Commands, Frame, GBuffer, Settings, Targets, !MarkedDirty);
     Denoiser->StoreDepthHistory(Commands, Frame, *GBuffer.Depth, *Targets.PreviousDepth);
 
+    if (HybridEnabled)
+    {
+        HybridDirty = MarkedDirty;
+        MarkedDirty = false;
+        return;
+    }
     Commands.BeginGpuTimestamp("RT Reflection");
     Constants.OutputIndex = Reflection.GetUavIndex();
     if (!Current.Reflections)
@@ -182,4 +192,27 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     Commands.EndGpuTimestamp();
     Denoiser->DenoiseReflections(Commands, Frame, GBuffer, Settings, Targets, !MarkedDirty);
     MarkedDirty = false;
+}
+
+void RayTracedEffects::ExecuteHybrid(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer,
+                                     const hz::SceneView& View, const hz::GpuDrawList& Draws, const LightingResources& Lighting,
+                                     const HybridReflectionView& HybridView)
+{
+    if (!Hybrid)
+    {
+        Hybrid = hz::MakeUnique<HybridReflections>(Context);
+    }
+    const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
+    const hz::GPUAccelerationStructure& TLAS = RayScene->GetSceneTLAS();
+    Hybrid->Execute(Commands, HybridView, GBuffer, Lighting, { .Buffer = &DrawData, .Index = DrawData.GetSrvIndex() },
+                    View.GpuScene.GetBuffers().materials, TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
+                    Draws.GetDependencies(*Frame.Buffer, View), HybridDirty);
+}
+
+void RayTracedEffects::StoreHybridSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color)
+{
+    if (Hybrid)
+    {
+        Hybrid->StoreSceneColor(Cmd, Color);
+    }
 }

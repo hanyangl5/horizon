@@ -587,8 +587,25 @@ Shader* RenderContext::CreateShader(const ShaderDesc& Input)
 
     Shader*     ShaderObject = nullptr;
     const char* Extension = Input.pFileName ? strrchr(Input.pFileName, '.') : nullptr;
-    if (Input.language == ShaderLanguage::Slang ||
-        (Input.language == ShaderLanguage::Auto && Extension && strcmp(Extension, ".slang") == 0))
+    if (Input.language == ShaderLanguage::DXIL)
+    {
+        BinaryShaderDesc Binary = { .stages = Source.stages };
+        Binary.vert = { .Name = Source.vert.Name,
+                        .pByteCode = Source.vert.pByteCode,
+                        .byteCodeSize = Source.vert.byteCodeSize,
+                        .pEntryPoint = Source.vert.pEntryPoint };
+        Binary.frag = { .Name = Source.frag.Name,
+                        .pByteCode = Source.frag.pByteCode,
+                        .byteCodeSize = Source.frag.byteCodeSize,
+                        .pEntryPoint = Source.frag.pEntryPoint };
+        Binary.comp = { .Name = Source.comp.Name,
+                        .pByteCode = Source.comp.pByteCode,
+                        .byteCodeSize = Source.comp.byteCodeSize,
+                        .pEntryPoint = Source.comp.pEntryPoint };
+        addShaderBinary(pRenderer, &Binary, &ShaderObject);
+    }
+    else if (Input.language == ShaderLanguage::Slang ||
+             (Input.language == ShaderLanguage::Auto && Extension && strcmp(Extension, ".slang") == 0))
     {
         ShaderObject = CreateSlangShader(Source);
     }

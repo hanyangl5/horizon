@@ -1,6 +1,7 @@
 #include "RenderPasses.h"
 #include "Core/ICVar.h"
 #include "RendererConstants.h"
+#include "HybridReflections.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -116,6 +117,10 @@ struct FrameInputs
     hz::GpuDrawList&     Draws;
     hz::BufferSrv        Frame;
     const FrameData&     Camera;
+    const Matrix4&       Pose;
+    hz::FrameUpload&     Upload;
+    uint32_t             FrameNumber;
+    bool                 Hybrid;
     const hz::SceneView& View;
     hz::GPUSampler&      LinearSampler;
     const RenderTargets& Targets;
@@ -157,7 +162,9 @@ static void ExecuteDeferredLighting(const hz::FrameGraphContext& Pass, void* Use
     Lighting.ShadowMap = hz::GetFrameGraphTexture(Pass, Targets.ShadowMap);
     Lighting.GTAO = hz::GetFrameGraphTexture(Pass, Targets.Occlusion);
     Lighting.RTShadowAO = Frame.RayTracedShadows ? hz::GetFrameGraphTexture(Pass, Targets.RTResult) : nullptr;
-    Lighting.RTReflection = Frame.RayTracedReflection ? hz::GetFrameGraphTexture(Pass, Targets.RTReflection) : nullptr;
+    Lighting.RTReflection = Frame.Hybrid                ? hz::GetFrameGraphTexture(Pass, Targets.HybridReflection)
+                            : Frame.RayTracedReflection ? hz::GetFrameGraphTexture(Pass, Targets.RTReflection)
+                                                        : nullptr;
     static_cast<DeferredLighting*>(UserData)->Execute(Pass.Commands, Frame.Frame, GetGBuffer(Pass), Lighting,
                                                       *hz::GetFrameGraphTexture(Pass, Targets.SceneColor));
 }
@@ -209,6 +216,7 @@ void RenderPasses::BuildGraph()
     T.RTResult = ViewportTexture(G, RayTracedEffects::ResultFormat, "Renderer.RT.ShadowAO", false, RayTracedEffects::ResolutionShift);
     T.RTScratch =
         ViewportTexture(G, RayTracedEffects::ScratchFormat, "Renderer.RT.DenoiseScratch", false, RayTracedEffects::ResolutionShift);
+    T.HybridReflection = ViewportTexture(G, DeferredLighting::ColorFormat, "HSR.Result", true);
     T.RTReflection =
         ViewportTexture(G, RayTracedEffects::ReflectionFormat, "Renderer.RT.Reflection", false, RayTracedEffects::ResolutionShift);
     T.RTReflectionHistory = ViewportTexture(G, RayTracedEffects::ReflectionFormat, "Renderer.RT.ReflectionHistory", false,
@@ -413,15 +421,40 @@ void RenderPasses::BuildGraph()
                                                                   { .NormalMaterial = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[1]),
                                                                     .Depth = hz::GetFrameGraphTexture(Pass, Targets.Depth),
                                                                     .Motion = hz::GetFrameGraphTexture(Pass, Targets.GBuffer[3]) },
-                                                                  Frame.View, Frame.Draws, Lighting, RTTargets);
+                                                                  Frame.View, Frame.Draws, Lighting, RTTargets, Frame.Hybrid);
             },
             .UserData = RayTracing.Get(),
             .Textures = RTUses,
             .Buffers = ReadSkinned,
         });
+    HybridPass =
+        hz::AddFrameGraphPass(G,
+                              { .Name = "Hybrid Reflections",
+                                .Execute =
+                                    [](const hz::FrameGraphContext& Pass, void* UserData)
+                                {
+                                    const FrameInputs&   Frame = Inputs(Pass);
+                                    const RenderTargets& T = Frame.Targets;
+                                    DeferredGBuffer      GBuffer = GetGBuffer(Pass);
+                                    GBuffer.Motion = hz::GetFrameGraphTexture(Pass, T.GBuffer[3]);
+                                    LightingResources Light = Frame.Lighting;
+                                    Light.ShadowMap = hz::GetFrameGraphTexture(Pass, T.ShadowMap);
+                                    const HybridReflectionView View = { .Upload = Frame.Upload,
+                                                                        .Camera = Frame.Camera,
+                                                                        .Pose = Frame.Pose,
+                                                                        .Output = *hz::GetFrameGraphTexture(Pass, T.HybridReflection),
+                                                                        .EnvironmentIntensity = Frame.EnvironmentIntensity,
+                                                                        .FrameNumber = Frame.FrameNumber };
+                                    static_cast<RayTracedEffects*>(UserData)->ExecuteHybrid(Pass.Commands, Frame.Frame, GBuffer, Frame.View,
+                                                                                            Frame.Draws, Light, View);
+                                },
+                                .UserData = RayTracing.Get(),
+                                .Buffers = ReadSkinned },
+                              { { Read, { T.GBuffer[0], T.GBuffer[1], T.GBuffer[2], T.GBuffer[3], T.Depth, T.ShadowMap, T.RTResult } },
+                                { Write, { T.HybridReflection } } });
     hz::AddFrameGraphPass(G, { .Name = "Lighting", .Execute = ExecuteDeferredLighting, .UserData = Lighting.Get(), .Buffers = ReadMasks },
                           { { Read, { T.GBuffer[0], T.GBuffer[1], T.GBuffer[2], T.Depth, T.ShadowMap } },
-                            { Optional, { T.Occlusion, T.RTResult, T.RTReflection } },
+                            { Optional, { T.Occlusion, T.RTResult, T.RTReflection, T.HybridReflection } },
                             { Write, { T.SceneColor } } });
     const Use EnvironmentUses[] = { { T.SceneColor, Modify }, { T.Depth, Read } };
     hz::AddFrameGraphPass(G,
@@ -439,6 +472,17 @@ void RenderPasses::BuildGraph()
                               .UserData = Environment.Get(),
                               .Textures = EnvironmentUses,
                           });
+    HybridHistoryPass = hz::AddFrameGraphPass(G,
+                                              { .Name = "Hybrid Reflections Color History",
+                                                .Execute =
+                                                    [](const hz::FrameGraphContext& Pass, void* UserData)
+                                                {
+                                                    static_cast<RayTracedEffects*>(UserData)->StoreHybridSceneColor(
+                                                        Pass.Commands, *hz::GetFrameGraphTexture(Pass, Inputs(Pass).Targets.SceneColor));
+                                                },
+                                                .UserData = RayTracing.Get(),
+                                                .SideEffects = true },
+                                              { { Read, { T.SceneColor } } });
     const Use                     TransparencyUses[] = { { T.Depth, Read },
                                                          { T.ShadowMap, Read },
                                                          { T.SceneColor, Read },
@@ -730,6 +774,7 @@ RecordedFrame RenderPasses::Record()
     const hz::GPUBuffer& TileMasks = hz::GetAllocatedFrameGraphBuffer(*Graph, Targets.TileLightBitMasks);
     const bool           Clustered = GClusteredLighting.GetBool() && LightingData.LocalLightCount &&
                            Clusters->Prepare(LightingData, Upload, TileMasks, Scene.GetLights(), ActiveLights, FrameValues);
+    LightingData.HybridReflectionsEnabled = RayTracingReady && GHybridReflections.GetBool();
     const hz::BufferSrv LightFrame = Upload.UploadStructured(&LightingData, sizeof(LightingData));
     ASSERT(LightFrame.IsValid());
     ++FrameNumber;
@@ -738,8 +783,11 @@ RecordedFrame RenderPasses::Record()
     hz::SetFrameGraphPassEnabled(Graph, LightMaskPass, Masks != nullptr);
     // Ray traced AO replaces the screen space term.
     hz::SetFrameGraphPassEnabled(Graph, GTAOGraphPass, GGTAO.GetBool() && !LightingData.RTAOEnabled);
-    hz::SetFrameGraphPassEnabled(Graph, RayTracingPass,
-                                 RayTracingReady && (LightingData.RTShadowEnabled || GRTAO.GetBool() || GRTReflections.GetBool()));
+    hz::SetFrameGraphPassEnabled(
+        Graph, RayTracingPass,
+        RayTracingReady && (LightingData.RTShadowEnabled || GRTAO.GetBool() || GRTReflections.GetBool() || GHybridReflections.GetBool()));
+    hz::SetFrameGraphPassEnabled(Graph, HybridHistoryPass, RayTracingReady && GHybridReflections.GetBool());
+    hz::SetFrameGraphPassEnabled(Graph, HybridPass, RayTracingReady && GHybridReflections.GetBool());
     hz::SetFrameGraphPassEnabled(Graph, TransparencyPass, GTransparency.GetBool());
     hz::SetFrameGraphPassEnabled(Graph, TemporalAAPass, GTemporalAA.GetBool());
     const hz::GPUTexture& Backbuffer = Context.GetCurrentBackbuffer();
@@ -752,6 +800,10 @@ RecordedFrame RenderPasses::Record()
     FrameInputs Inputs = { .Draws = Draws,
                            .Frame = Frame,
                            .Camera = FrameValues,
+                           .Pose = CameraState.current,
+                           .Upload = Upload,
+                           .FrameNumber = FrameNumber,
+                           .Hybrid = RayTracingReady && GHybridReflections.GetBool(),
                            .View = View,
                            .LinearSampler = LinearSampler,
                            .Targets = Targets,
