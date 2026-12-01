@@ -9,7 +9,7 @@ extern hz::CVar GHybridReflections;
 
 struct HybridReflectionView
 {
-    hz::FrameUploadBuffer&      Upload;
+    hz::FrameUploadBuffer& Upload;
     const FrameData&      Camera;
     const Matrix4&        Pose;
     const hz::GPUTexture& Output;

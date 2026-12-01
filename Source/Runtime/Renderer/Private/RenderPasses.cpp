@@ -290,8 +290,8 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                                             [](const hz::FrameGraphContext& Pass, void* UserData)
                                                         {
                                                             const FrameInputs& Frame = Inputs(Pass);
-                                                            static_cast<SkinningPass*>(UserData)->Execute(
-                                                                Pass.Commands, *Frame.View.Skinning);
+                                                            static_cast<SkinningPass*>(UserData)->Execute(Pass.Commands,
+                                                                                                          *Frame.View.Skinning);
                                                         },
                                                         .UserData = SkinningCompute.Get(),
                                                         .Buffers = WriteSkinned,
@@ -604,9 +604,8 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
 }
 
 hz::SceneRenderer::SceneRenderer(RenderContext& RenderContext, RenderScene& RenderScene, AssetManager& AssetManager):
-    Context(RenderContext), Scene(RenderScene), Assets(AssetManager), Draws(Context),
-    GpuSceneData(Scene, Assets, Context), Skinning(Scene, Assets, Context),
-    RayScene(Context)
+    Context(RenderContext), Scene(RenderScene), Assets(AssetManager), Draws(Context), GpuSceneData(Scene, Assets, Context),
+    Skinning(Scene, Assets, Context), RayScene(Context)
 {
     ASSERT(Context.IsValid());
     Culling = hz::MakeUnique<FrustumCulling>(Context);
@@ -662,10 +661,10 @@ static Matrix4 CameraViewProjection(const Matrix4& Pose, const hz::Camera& Lens,
 void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target, CommandList& Commands, const SceneView& View,
                                float DeltaSeconds, bool FirstView, bool WindowEncoding, const RenderOverlay* Overlay)
 {
-    FrameUploadBuffer&   Upload = State.Upload;
+    FrameUploadBuffer&      Upload = State.Upload;
     FrameGraph*          Graph = State.Graph;
     const RenderTargets& Targets = State.Targets;
-    const float PreExposure = State.PostProcessing.GetPreExposure(IsFrameGraphHistoryValid(*Graph, Targets.AdaptedLuminance));
+    const float             PreExposure = State.PostProcessing.GetPreExposure(IsFrameGraphHistoryValid(*Graph, Targets.AdaptedLuminance));
     const hz::RenderCamera* Camera = Scene.GetCamera(State.CameraId);
     ASSERT(Camera);
     const hz::RenderCamera& CameraState = *Camera;
@@ -957,10 +956,7 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
         }
     }
     CommandList&    Commands = Context.AcquireCommandList();
-    const SceneView SceneFrame = { .Scene = Scene,
-                                   .GpuScene = GpuSceneData,
-                                   .Assets = Assets,
-                                   .Skinning = &Skinning };
+    const SceneView SceneFrame = { .Scene = Scene, .GpuScene = GpuSceneData, .Assets = Assets, .Skinning = &Skinning };
     Skinning.Prepare(GpuSceneData.GetFrameResources());
     Draws.Prepare(SceneFrame);
     ++FrameNumber;

@@ -275,7 +275,7 @@ public:
     Array<uint32_t>      ActiveLocalLights;
     GpuAssetTables       assets;
     uint64_t             viewLightStagingOffset = 0;
-    uint64_t             uploadedRevision = UINT64_MAX;
+    uint64_t                 uploadedRevision = UINT64_MAX;
     bool                 open = false;
     bool                 recorded = false;
 };

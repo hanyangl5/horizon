@@ -83,9 +83,13 @@ static hz::CVar GAdaptationSpeed("r.Exposure.AdaptationSpeed", 9.0f, 0.0f,
 
 PostEffects::PostEffects(hz::RenderContext& Context, const hz::FrameResources& Resources): Context(Context), Resources(Resources)
 {
-    ExposureScaleBuffer = Context.CreateBuffer({ .Size = sizeof(float), .ElementCount = 1, .StructStride = sizeof(float),
-                                                 .Name = "Renderer.HDR.ExposureScale", .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
-                                                 .StartState = RESOURCE_STATE_UNORDERED_ACCESS, .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
+    ExposureScaleBuffer = Context.CreateBuffer({ .Size = sizeof(float),
+                                                 .ElementCount = 1,
+                                                 .StructStride = sizeof(float),
+                                                 .Name = "Renderer.HDR.ExposureScale",
+                                                 .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                 .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                                 .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
     ASSERT(ExposureScaleBuffer.IsValid());
     Sampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
@@ -95,15 +99,18 @@ PostEffects::PostEffects(hz::RenderContext& Context, const hz::FrameResources& R
         .Name = "Renderer.HDR.LuminanceHistogram",
     });
     AdaptationPipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSAdapt" } }, .pFileName = "PostProcess/Luminance.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSAdapt" } },
+                        .pFileName = "PostProcess/Luminance.slang" },
         .Name = "Renderer.HDR.Adaptation",
     });
     BloomDownsamplePipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostProcess/BloomDownsample.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
+                        .pFileName = "PostProcess/BloomDownsample.slang" },
         .Name = "Renderer.HDR.BloomDownsample",
     });
     BloomUpsamplePipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostProcess/BloomUpsample.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
+                        .pFileName = "PostProcess/BloomUpsample.slang" },
         .Name = "Renderer.HDR.BloomUpsample",
     });
     ASSERT(Sampler.IsValid() && LuminanceHistogramPipeline.IsValid() && AdaptationPipeline.IsValid() && BloomDownsamplePipeline.IsValid() &&
