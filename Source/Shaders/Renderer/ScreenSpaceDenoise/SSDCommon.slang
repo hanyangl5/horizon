@@ -1,6 +1,6 @@
 // Bindless resources and parameters shared by the denoise passes.
 #pragma once
-#include "../Common.slang"
+#include "../Common/Frame.slang"
 
 cbuffer RootConstant0
 {

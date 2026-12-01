@@ -1,5 +1,5 @@
 // Histogram trimming and eye adaptation adapted from Epic Games' PostProcessHistogramCommon.ush.
-#include "PostExposure.slang"
+#include "Exposure.slang"
 
 cbuffer RootConstant0
 {

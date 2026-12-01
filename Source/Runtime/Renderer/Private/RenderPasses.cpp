@@ -52,7 +52,7 @@ GBuffer::GBuffer(hz::RenderContext& Context)
             { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect", .Name = "Renderer.GeometryVS" },
             { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain", .Name = "Renderer.GeometryPS" },
         },
-        .pFileName = "Geometry.slang",
+        .pFileName = "Geometry/Geometry.slang",
     },
     .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
     .colorTargets = {
@@ -878,7 +878,7 @@ bool hz::SceneRenderer::Prepare(RenderViewState& State, const RenderView& View, 
             PresentPipeline =
                 Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                                                              { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
-                                                                 .pFileName = "Present.slang" },
+                                                                 .pFileName = "PostProcess/Present.slang" },
                                                  .colorTargets = { { .Format = PresentFormat } },
                                                  .Name = "Renderer.Present" });
             if (!PresentPipeline.IsValid())

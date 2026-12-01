@@ -1,4 +1,4 @@
-#include "../../Source/Shaders/Renderer/Common.slang"
+#include "../../Source/Shaders/Renderer/Common/Frame.slang"
 
 cbuffer RootConstant0
 {

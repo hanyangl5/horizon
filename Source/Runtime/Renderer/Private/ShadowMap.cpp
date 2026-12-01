@@ -18,7 +18,7 @@ ShadowMap::ShadowMap(hz::RenderContext& Context): Context(Context)
 {
     Pipeline = Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                             { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSShadow" } },
-                                                                .pFileName = "ShadowMap.slang" },
+                                                                .pFileName = "Lighting/ShadowMap.slang" },
                                                 .rasterizer = { .cullMode = CULL_MODE_NONE,
                                                                 .depthBias = 1,
                                                                 .slopeScaledDepthBias = 2.0f,

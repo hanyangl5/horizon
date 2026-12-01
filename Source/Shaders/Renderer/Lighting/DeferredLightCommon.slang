@@ -2,7 +2,7 @@
 #pragma once
 
 #include "LightingBRDF.slang"
-#include "ShadingModels.slang"
+#include "../Shading/ShadingModels.slang"
 #include "ClusterGrid.h"
 
 #ifndef CLUSTER_LIGHT_WAVE_SCALARIZATION

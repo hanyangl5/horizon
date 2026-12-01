@@ -1,5 +1,5 @@
 // Histogram bin weighting adapted from Epic Games' PostProcessHistogram.usf.
-#include "PostExposure.slang"
+#include "Exposure.slang"
 
 cbuffer RootConstant0
 {

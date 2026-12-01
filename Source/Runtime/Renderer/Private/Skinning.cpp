@@ -12,7 +12,7 @@ struct SkinningConstants
 SkinningPass::SkinningPass(hz::RenderContext& Context)
 {
     Pipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } }, .pFileName = "Skinning.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } }, .pFileName = "Geometry/Skinning.slang" },
         .Name = "Renderer.Skinning",
     });
     ASSERT(Pipeline.IsValid());

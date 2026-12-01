@@ -32,7 +32,7 @@ DeferredLighting::DeferredLighting(hz::RenderContext& Context)
 {
     Pipeline = Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                                                             { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
-                                                                .pFileName = "DeferredLighting.slang" },
+                                                                .pFileName = "Lighting/DeferredLighting.slang" },
                                                 .colorTargets = { { .Format = ColorFormat } },
                                                 .Name = "Renderer.DeferredLighting" });
     ASSERT(Pipeline.IsValid());

@@ -71,7 +71,7 @@ private:
     hz::GPUBuffer      ExposureReadback;
     uint32_t           ValidReadbacks = 0;
     hz::GPUSampler     Sampler;
-    hz::GPUPipeline    MeteringPipeline;
+    hz::GPUPipeline    LuminanceHistogramPipeline;
     hz::GPUPipeline    AdaptationPipeline;
     hz::GPUPipeline    BloomDownsamplePipeline;
     hz::GPUPipeline    BloomUpsamplePipeline;

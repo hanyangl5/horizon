@@ -1,6 +1,6 @@
 #pragma once
-#include "SceneData.slang"
-#include "GBufferEncoding.hlsli"
+#include "../Common/SceneData.slang"
+#include "../Common/GBufferEncoding.hlsli"
 
 uint3 LoadRTTriangle(GpuDrawData Draw, uint Primitive)
 {

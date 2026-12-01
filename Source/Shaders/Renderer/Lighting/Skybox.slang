@@ -1,5 +1,5 @@
-// Adapted from Cookbook skybox.vert.slang / skybox.frag.slang; see ../Cookbook-LICENSE.txt.
-#include "Common.slang"
+// Adapted from Cookbook skybox.vert.slang / skybox.frag.slang; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
+#include "../Common/Frame.slang"
 
 cbuffer RootConstant0
 {

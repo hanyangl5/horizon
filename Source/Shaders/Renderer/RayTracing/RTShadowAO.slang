@@ -1,6 +1,6 @@
 #include "RTShared.slang"
-#include "BlueNoise.slang"
-#include "MonteCarlo.slang"
+#include "../Common/BlueNoise.slang"
+#include "../Shading/MonteCarlo.slang"
 
 half TraceRTAO(float3 Origin, float3 N, uint2 Pixel, Texture2D<float2> BlueNoise, RaytracingAccelerationStructure Scene)
 {

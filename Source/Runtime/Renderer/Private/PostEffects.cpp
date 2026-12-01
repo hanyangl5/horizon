@@ -5,14 +5,14 @@
 
 #include <math.h>
 
-// Mirrors the RootConstant0 block of PostMetering.slang.
-struct PostMeteringConstants
+// Mirrors the RootConstant0 block of PostProcess/LuminanceHistogram.slang.
+struct LuminanceHistogramConstants
 {
     uint32_t SceneColorIndex;
     uint32_t HistogramIndex;
     float    InversePreExposure;
 };
-static_assert(sizeof(PostMeteringConstants) == 3 * sizeof(uint32_t));
+static_assert(sizeof(LuminanceHistogramConstants) == 3 * sizeof(uint32_t));
 
 struct PostBloomDownsampleConstants
 {
@@ -33,7 +33,7 @@ struct PostBloomUpsampleConstants
     uint32_t SamplerIndex;
 };
 
-// Mirrors the RootConstant0 block that every PostLuminance.slang entry point shares.
+// Mirrors the RootConstant0 block that every PostProcess/Luminance.slang entry point shares.
 struct PostLuminanceConstants
 {
     uint32_t InputIndex;
@@ -92,23 +92,24 @@ PostEffects::PostEffects(hz::RenderContext& Context, uint32_t FrameCount): Conte
     ASSERT(ExposureScaleBuffer.IsValid() && ExposureReadback.IsValid());
     Sampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
-    MeteringPipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostMetering.slang" },
-        .Name = "Renderer.HDR.Metering",
+    LuminanceHistogramPipeline = Context.CreateComputePipeline({
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
+                        .pFileName = "PostProcess/LuminanceHistogram.slang" },
+        .Name = "Renderer.HDR.LuminanceHistogram",
     });
     AdaptationPipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSAdapt" } }, .pFileName = "PostLuminance.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSAdapt" } }, .pFileName = "PostProcess/Luminance.slang" },
         .Name = "Renderer.HDR.Adaptation",
     });
     BloomDownsamplePipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostBloomDownsample.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostProcess/BloomDownsample.slang" },
         .Name = "Renderer.HDR.BloomDownsample",
     });
     BloomUpsamplePipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostBloomUpsample.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostProcess/BloomUpsample.slang" },
         .Name = "Renderer.HDR.BloomUpsample",
     });
-    ASSERT(Sampler.IsValid() && MeteringPipeline.IsValid() && AdaptationPipeline.IsValid() && BloomDownsamplePipeline.IsValid() &&
+    ASSERT(Sampler.IsValid() && LuminanceHistogramPipeline.IsValid() && AdaptationPipeline.IsValid() && BloomDownsamplePipeline.IsValid() &&
            BloomUpsamplePipeline.IsValid());
 }
 
@@ -144,7 +145,7 @@ void PostEffects::Resize(hz::Format OutputFormat)
         ToneMapPipeline = Context.CreateGraphicsPipeline({
             .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                         { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
-                            .pFileName = "PostToneMap.slang" },
+                            .pFileName = "PostProcess/ToneMap.slang" },
             .colorTargets = { { .Format = OutputFormat } },
             .Name = "Renderer.HDR.ToneMap",
         });
@@ -158,13 +159,13 @@ void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& Scene
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("PostEffects::execute");
     ASSERT(SceneColor.IsValid() && RenderTarget.IsValid() && Targets.Adapted && Targets.PreviousAdapted);
     Commands.BeginGpuTimestamp("HDR");
-    hz::DependencyList          MeteringDependencies;
-    const PostMeteringConstants Metering = { .SceneColorIndex = MeteringDependencies.Sample(&SceneColor),
-                                             .HistogramIndex = MeteringDependencies.Store(Targets.Histogram),
-                                             .InversePreExposure = Targets.InversePreExposure };
-    Commands.SetPipeline(MeteringPipeline);
-    Commands.SetRootConstants(Metering);
-    Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1, MeteringDependencies.Get());
+    hz::DependencyList                HistogramDependencies;
+    const LuminanceHistogramConstants HistogramConstants = { .SceneColorIndex = HistogramDependencies.Sample(&SceneColor),
+                                                             .HistogramIndex = HistogramDependencies.Store(Targets.Histogram),
+                                                             .InversePreExposure = Targets.InversePreExposure };
+    Commands.SetPipeline(LuminanceHistogramPipeline);
+    Commands.SetRootConstants(HistogramConstants);
+    Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1, HistogramDependencies.Get());
     RunAdaptation(Commands, DeltaSeconds, Targets);
     RunBloom(Commands, SceneColor, Targets);
     ToneMap(Commands, SceneColor, RenderTarget, Targets, WindowEncoding);

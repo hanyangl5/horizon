@@ -1,5 +1,5 @@
-// Adapted from Cookbook shadow.frag.slang; see ../Cookbook-LICENSE.txt.
-#include "Geometry.slang"
+// Adapted from Cookbook shadow.frag.slang; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
+#include "../Geometry/Geometry.slang"
 void PSShadow(PSInput Input)
 {
     ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];

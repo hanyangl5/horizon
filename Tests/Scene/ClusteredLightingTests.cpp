@@ -2,7 +2,7 @@
 #include "../../Source/Runtime/Renderer/Private/RendererConstants.h"
 #include "../../Source/Runtime/Renderer/Private/ClusteredLighting.h"
 #include "../../Source/Runtime/Renderer/Private/DeferredLighting.h"
-#include "../../Source/Shaders/Renderer/ClusterGrid.h"
+#include "../../Source/Shaders/Renderer/Lighting/ClusterGrid.h"
 #include <cmath>
 #include <d3d12sdklayers.h>
 

@@ -16,10 +16,10 @@ static hz::CVar GGTAORadius("r.GTAO.Radius", 1.0f, 0.0001f, "GTAO search radius 
 GTAO::GTAO(hz::RenderContext& Context)
 {
     HorizonPipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "GTAO.slang" },
+        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "Lighting/GTAO.slang" },
           .Name = "Renderer.GTAO.HorizonSearch" });
     UpsamplePipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "BlurMain" } }, .pFileName = "GTAO.slang" },
+        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "BlurMain" } }, .pFileName = "Lighting/GTAO.slang" },
           .Name = "Renderer.GTAO.Upsample" });
     ASSERT(HorizonPipeline.IsValid() && UpsamplePipeline.IsValid());
 }

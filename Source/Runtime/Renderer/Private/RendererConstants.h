@@ -5,7 +5,7 @@
 
 #include "Renderer/GeometryBindings.h"
 
-// Matches FrameData in Common.slang.
+// Matches FrameData in Common/Frame.slang.
 struct FrameData
 {
     Matrix4  ViewProjection = Matrix4::identity();

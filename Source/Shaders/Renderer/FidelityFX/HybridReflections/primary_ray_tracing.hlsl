@@ -49,8 +49,8 @@ static RWTexture2D<float4> g_rw_debug = HYBRID_UAV(0);
 
 
 
-#include "../../LightingFrameData.hlsli"
-#include "../../GpuLightData.h"
+#include "../../Lighting/LightingFrameData.hlsli"
+#include "../../Lighting/GpuLightData.h"
 static StructuredBuffer<LightingFrameData> HybridLighting = HYBRID_SRV(22);
 
 

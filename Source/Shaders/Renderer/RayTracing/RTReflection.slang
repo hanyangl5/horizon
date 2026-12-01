@@ -1,8 +1,8 @@
 #include "RTShared.slang"
-#include "BlueNoise.slang"
-#include "MonteCarlo.slang"
-#include "Random.slang"
-#include "DeferredLightCommon.slang"
+#include "../Common/BlueNoise.slang"
+#include "../Shading/MonteCarlo.slang"
+#include "../Common/Random.slang"
+#include "../Lighting/DeferredLightCommon.slang"
 
 struct RayPayload
 {

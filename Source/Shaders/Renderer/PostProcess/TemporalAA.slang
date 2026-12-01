@@ -1,5 +1,5 @@
 // Neighborhood clipping adapted from Epic's TemporalAA.usf.
-#include "Common.slang"
+#include "../Common/Frame.slang"
 
 cbuffer RootConstant0
 {

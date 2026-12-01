@@ -50,12 +50,12 @@ RayTracedEffects::RayTracedEffects(hz::RenderContext& Context, RayTracingScene& 
     }
     MaterialSampler = Context.CreateSampler();
     ShadowPipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } }, .pFileName = "RTShadowAO.slang" },
+        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } }, .pFileName = "RayTracing/RTShadowAO.slang" },
         .Name = "Renderer.RT.ShadowAO",
     });
     Denoiser = hz::MakeUnique<ScreenSpaceDenoise>(Context);
     ReflectionPipeline = Context.CreateRayTracingPipeline({
-        .pFileName = "RTReflection.slang",
+        .pFileName = "RayTracing/RTReflection.slang",
         .pRayGeneration = "rayGenMain",
         .missShaders = { "missMain" },
         .hitGroups = { { .Name = "ReflectionHit", .pClosestHit = "closestHitMain", .pAnyHit = "anyHitFoliage" } },

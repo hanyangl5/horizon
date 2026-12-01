@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "Math.slang"
+#include "../Common/Math.slang"
 
 // G( v; u,L,a ) = a * exp( L * (dot(u,v) - 1) )
 

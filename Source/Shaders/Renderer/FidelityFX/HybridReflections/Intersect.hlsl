@@ -78,8 +78,8 @@ static RWByteAddressBuffer g_rw_ray_gbuffer_list = HYBRID_UAV(10);
 
 
 
-#include "../../LightingFrameData.hlsli"
-#include "../../GpuLightData.h"
+#include "../../Lighting/LightingFrameData.hlsli"
+#include "../../Lighting/GpuLightData.h"
 static StructuredBuffer<LightingFrameData> HybridLighting = HYBRID_SRV(22);
 
 

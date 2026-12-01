@@ -1,7 +1,7 @@
-// Cookbook PBR.slang / Lighting.slang / Shadows.slang; see ../Cookbook-LICENSE.txt.
+// Cookbook PBR.slang / Lighting.slang / Shadows.slang; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
 #pragma once
 
-#include "BRDF.slang"
+#include "../Shading/BRDF.slang"
 #include "ClusterGrid.h"
 
 #include "LightingFrameData.hlsli"

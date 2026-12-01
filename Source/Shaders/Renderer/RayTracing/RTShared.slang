@@ -1,9 +1,9 @@
-// Cookbook RT material reconstruction and sampling; see ../Cookbook-LICENSE.txt.
+// Cookbook RT material reconstruction and sampling; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
 #pragma once
-#include "Common.slang"
-#include "SceneData.slang"
-#include "Math.slang"
-#include "LightingBRDF.slang"
+#include "../Common/Frame.slang"
+#include "../Common/SceneData.slang"
+#include "../Common/Math.slang"
+#include "../Lighting/LightingBRDF.slang"
 
 cbuffer RootConstant0
 {
@@ -32,7 +32,7 @@ cbuffer RootConstant0
     float ShadowRadius;
 };
 
-#include "Material.slang"
+#include "../Common/Material.slang"
 
 GpuDrawData LoadRTDraw(uint Index)
 {

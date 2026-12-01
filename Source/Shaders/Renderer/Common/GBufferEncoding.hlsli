@@ -1,4 +1,5 @@
-#pragma once
+#ifndef HORIZON_GBUFFER_ENCODING_HLSLI
+#define HORIZON_GBUFFER_ENCODING_HLSLI
 
 float2 SignNotZero(float2 Value) { return float2(Value.x >= 0.0 ? 1.0 : -1.0, Value.y >= 0.0 ? 1.0 : -1.0); }
 
@@ -59,3 +60,5 @@ float2 DecodeMotionVector(float3 Encoded)
     uint2 Quantized = uint2(Packed & 0xfffu, (Packed >> 12) & 0xfffu);
     return float2(Quantized) / 4095.0 * 2.0 - 1.0;
 }
+
+#endif

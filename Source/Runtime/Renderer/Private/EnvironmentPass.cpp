@@ -11,7 +11,7 @@ EnvironmentPass::EnvironmentPass(hz::RenderContext& Context, hz::Format ColorFor
     Pipeline = Context.CreateGraphicsPipeline({
         .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                     { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
-                        .pFileName = "Skybox.slang" },
+                        .pFileName = "Lighting/Skybox.slang" },
         .Depth = { .depthTest = true, .depthWrite = false, .depthFunc = CMP_LEQUAL },
         .colorTargets = { { .Format = ColorFormat } },
         .depthStencilFormat = DepthFormat,

@@ -1,7 +1,7 @@
-// Screen-space lighting and RT upsampling build on the Cookbook; see ../Cookbook-LICENSE.txt.
-#include "Common.slang"
+// Screen-space lighting and RT upsampling build on the Cookbook; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
+#include "../Common/Frame.slang"
 #include "LightingBRDF.slang"
-#include "Math.slang"
+#include "../Common/Math.slang"
 #include "DeferredLightCommon.slang"
 
 cbuffer RootConstant0

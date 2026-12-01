@@ -1,7 +1,7 @@
 // Adapted from Cookbook Renderer/shaders/FrustumCulling.comp.slang.
-// Copyright (c) 2024 Packt. MIT license: ../Cookbook-LICENSE.txt.
-#include "Common.slang"
-#include "Material.slang"
+// Copyright (c) 2024 Packt. MIT license: ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
+#include "../Common/Frame.slang"
+#include "../Common/Material.slang"
 cbuffer RootConstant0
 {
     uint FrameIndex;

@@ -1,5 +1,5 @@
-#include "PostExposure.slang"
-#include "PostColorSpace.slang"
+#include "Exposure.slang"
+#include "OutputColorSpace.slang"
 
 cbuffer RootConstant0
 {

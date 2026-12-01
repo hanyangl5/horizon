@@ -10,7 +10,7 @@ ClusteredLighting::ClusteredLighting(hz::RenderContext& Context)
 {
     Pipeline =
         Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "BuildLightTileMasks" } },
-                                                        .pFileName = "ClusteredLighting.slang" },
+                                                        .pFileName = "Lighting/ClusteredLighting.slang" },
                                         .Name = "Renderer.BuildLightTileMasks" });
     ASSERT(Pipeline.IsValid());
 }

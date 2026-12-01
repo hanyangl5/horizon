@@ -1,6 +1,6 @@
 // Horizon search and projected-normal integral adapted from Epic's PostProcessAmbientOcclusion.usf.
-#include "Common.slang"
-#include "Random.slang"
+#include "../Common/Frame.slang"
+#include "../Common/Random.slang"
 
 cbuffer RootConstant0
 {

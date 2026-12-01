@@ -1,4 +1,4 @@
-// Cookbook Math.slang; see ../Cookbook-LICENSE.txt.
+// Cookbook Math.slang; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
 #pragma once
 
 #include "FastMath.slang"

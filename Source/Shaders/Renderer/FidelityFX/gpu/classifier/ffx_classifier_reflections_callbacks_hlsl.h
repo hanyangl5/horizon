@@ -336,7 +336,7 @@ FfxFloat32x3 LoadWorldSpaceNormal(FfxInt32x2 pixel_coordinate)
 #endif // #if defined(CLASSIFIER_BIND_SRV_INPUT_NORMAL)
 
 #if defined(CLASSIFIER_BIND_SRV_INPUT_ENVIRONMENT_MAP)
-#include "../../../LightingFrameData.hlsli"
+#include "../../../Lighting/LightingFrameData.hlsli"
 FfxFloat32x3 SampleEnvironmentMap(FfxFloat32x3 direction, FfxFloat32 preceptualRoughness)
 {
     FfxFloat32 Width; FfxFloat32 Height;

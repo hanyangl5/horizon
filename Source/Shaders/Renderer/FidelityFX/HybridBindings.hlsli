@@ -1,7 +1,7 @@
 #ifndef HYBRID_BINDINGS_HLSLI
 #define HYBRID_BINDINGS_HLSLI
 
-#include "../GBufferEncoding.hlsli"
+#include "../Common/GBufferEncoding.hlsli"
 
 // Slots correspond to the SDK pass declarations. Values are Horizon heap indices.
 cbuffer RootConstant0

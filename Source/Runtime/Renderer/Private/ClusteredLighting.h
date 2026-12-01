@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Shaders/Renderer/ClusterGrid.h"
+#include "Shaders/Renderer/Lighting/ClusterGrid.h"
 #include "Scene/RenderScene.h"
 #include "Graphics/FrameGraph.h"
 #include "Graphics/FrameUpload.h"

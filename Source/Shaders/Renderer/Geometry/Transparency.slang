@@ -1,8 +1,8 @@
-#include "DeferredLightCommon.slang"
-// Cookbook per-pixel linked lists / sorted transparency; see ../Cookbook-LICENSE.txt.
+#include "../Lighting/DeferredLightCommon.slang"
+// Cookbook per-pixel linked lists / sorted transparency; see ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
 #include "Geometry.slang"
-#include "LightingBRDF.slang"
-#include "Math.slang"
+#include "../Lighting/LightingBRDF.slang"
+#include "../Common/Math.slang"
 
 [numthreads(16, 16, 1)]
 void ClearMain(uint3 ID : SV_DispatchThreadID)

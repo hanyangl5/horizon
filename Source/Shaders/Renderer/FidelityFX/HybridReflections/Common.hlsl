@@ -174,8 +174,8 @@ float3 SampleReflectionVector(float3 view_direction, float3 normal, float roughn
     return mul(reflected_direction_tbn, inv_tbn_transform);
 }
 
-#include "../../RTGeometry.slang"
-#include "../../Material.slang"
+#include "../../RayTracing/RTGeometry.slang"
+#include "../../Common/Material.slang"
 
 GpuDrawData LoadHybridDraw(uint instance)
 {

@@ -12,9 +12,9 @@ function(add_hybrid_shader name source profile entry)
         COMMAND ${dxc} -HV 2018 -T ${profile} -E ${entry} ${ARGN}
             -I ${hybrid_shader_dir}/Cauldron -I ${hybrid_shader_dir}/gpu
             -Fo ${output} -Fh ${header} -Vn Hsr_${name} ${hybrid_shader_dir}/${source}
-        DEPENDS ${dxc} ${hybrid_shader_inputs} ${hybrid_shader_dir}/../GBufferEncoding.hlsli
-            ${hybrid_shader_dir}/../LightingFrameData.hlsli ${hybrid_shader_dir}/../GpuLightData.h
-            ${hybrid_shader_dir}/../RTGeometry.slang ${hybrid_shader_dir}/../SceneData.slang ${hybrid_shader_dir}/../Material.slang
+        DEPENDS ${dxc} ${hybrid_shader_inputs} ${hybrid_shader_dir}/../Common/GBufferEncoding.hlsli
+            ${hybrid_shader_dir}/../Lighting/LightingFrameData.hlsli ${hybrid_shader_dir}/../Lighting/GpuLightData.h
+            ${hybrid_shader_dir}/../RayTracing/RTGeometry.slang ${hybrid_shader_dir}/../Common/SceneData.slang ${hybrid_shader_dir}/../Common/Material.slang
         VERBATIM)
     set(hybrid_shader_outputs ${hybrid_shader_outputs} ${output} ${header} PARENT_SCOPE)
 endfunction()

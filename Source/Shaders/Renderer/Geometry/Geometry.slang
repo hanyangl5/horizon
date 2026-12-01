@@ -1,5 +1,5 @@
-#include "Common.slang"
-#include "SceneData.slang"
+#include "../Common/Frame.slang"
+#include "../Common/SceneData.slang"
 
 cbuffer RootConstant0
 {
@@ -33,7 +33,7 @@ cbuffer RootConstant0
     float OitTime;
 };
 
-#include "Material.slang"
+#include "../Common/Material.slang"
 
 float4x4 LoadMatrix(ByteAddressBuffer Buffer, uint Offset)
 {

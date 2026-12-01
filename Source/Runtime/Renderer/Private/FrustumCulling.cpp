@@ -22,11 +22,11 @@ FrustumCulling::FrustumCulling(hz::RenderContext& Context)
 {
     Pipeline = Context.CreateComputePipeline(
         { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.FrustumCull" } },
-                          .pFileName = "FrustumCulling.slang" },
+                          .pFileName = "Geometry/FrustumCulling.slang" },
           .Name = "Renderer.FrustumCull" });
     ClearPipeline =
         Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ClearStatistics" } },
-                                                        .pFileName = "FrustumCulling.slang" },
+                                                        .pFileName = "Geometry/FrustumCulling.slang" },
                                         .Name = "Renderer.ClearCullingStatistics" });
     for (hz::GPUBuffer& Buffer : Statistics)
     {

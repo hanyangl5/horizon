@@ -2,7 +2,7 @@
 // and ShadingEnergyConservationTemplate.ush.
 #pragma once
 
-#include "Math.slang"
+#include "../Common/Math.slang"
 
 struct FBxDFEnergyTerms
 {

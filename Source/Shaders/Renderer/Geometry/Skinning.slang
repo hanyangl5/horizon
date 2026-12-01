@@ -1,4 +1,4 @@
-#include "Common.slang"
+#include "../Common/Frame.slang"
 
 // Matches GpuSkinningJob uploaded by GpuSkinning.
 struct GpuSkinningJob

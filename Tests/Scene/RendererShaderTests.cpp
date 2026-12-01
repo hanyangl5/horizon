@@ -101,7 +101,7 @@ TEST_F(SceneAssetLoaderTest, RendererMotionUsesPerspectiveCorrectSubmittedTransf
           .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                       { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                           .sourceDirectory = DirectoryOtherFiles,
-                          .pFileName = "Geometry.slang" },
+                          .pFileName = "Geometry/Geometry.slang" },
           .colorTargets = { { .Format = hz::Format::R8G8B8A8_UNORM },
                             { .Format = hz::Format::R8G8B8A8_UNORM },
                             { .Format = hz::Format::R8G8B8A8_UNORM },
@@ -205,11 +205,11 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
     hz::GPUPipeline   pipeline =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
                                                         .sourceDirectory = DirectoryOtherFiles,
-                                                        .pFileName = "FrustumCulling.slang" } });
+                                                        .pFileName = "Geometry/FrustumCulling.slang" } });
     hz::GPUPipeline Clear =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ClearStatistics" } },
                                                         .sourceDirectory = DirectoryOtherFiles,
-                                                        .pFileName = "FrustumCulling.slang" } });
+                                                        .pFileName = "Geometry/FrustumCulling.slang" } });
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
     ASSERT_TRUE(pipeline.IsValid() && Clear.IsValid());
     FrameData          camera = { .Eye = Vector4(0, 0, 0, 1) };
@@ -558,7 +558,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
         .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                     { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                         .sourceDirectory = DirectoryOtherFiles,
-                        .pFileName = "Geometry.slang" },
+                        .pFileName = "Geometry/Geometry.slang" },
         .colorTargets = { { .Format = hz::Format::R8G8B8A8_UNORM },
                           { .Format = hz::Format::R8G8B8A8_UNORM },
                           { .Format = hz::Format::R8G8B8A8_UNORM },
@@ -1047,7 +1047,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, shaders.string().c_str());
     hz::GPURayTracingPipeline reflection = context.CreateRayTracingPipeline({
         .sourceDirectory = DirectoryOtherFiles,
-        .pFileName = "RTReflection.slang",
+        .pFileName = "RayTracing/RTReflection.slang",
         .pRayGeneration = "rayGenMain",
         .missShaders = { "missMain" },
         .hitGroups = { { .Name = "ReflectionHit", .pClosestHit = "closestHitMain", .pAnyHit = "anyHitFoliage" } },
@@ -1365,7 +1365,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
     hz::GPUPipeline shadow =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } },
                                                         .sourceDirectory = DirectoryOtherFiles,
-                                                        .pFileName = "RTShadowAO.slang" } });
+                                                        .pFileName = "RayTracing/RTShadowAO.slang" } });
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
     hz::GPUPipeline reader =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP,
@@ -1527,7 +1527,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSShadow" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
-                                                         .pFileName = "ShadowMap.slang" },
+                                                         .pFileName = "Lighting/ShadowMap.slang" },
                                          .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                          .depthStencilFormat = hz::Format::D16_UNORM,
                                          .indirectDrawId = true });
@@ -1596,14 +1596,14 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSTransparent" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
-                                                         .pFileName = "Transparency.slang" },
+                                                         .pFileName = "Geometry/Transparency.slang" },
                                          .Depth = { .depthTest = true, .depthWrite = false, .depthFunc = CMP_LEQUAL },
                                          .depthStencilFormat = hz::Format::D32_SFLOAT });
     const auto compute = [&](const char* entry)
     {
         return context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = entry } },
                                                                .sourceDirectory = DirectoryOtherFiles,
-                                                               .pFileName = "Transparency.slang" } });
+                                                               .pFileName = "Geometry/Transparency.slang" } });
     };
     hz::GPUPipeline Clear = compute("ClearMain"), resolve = compute("ResolveMain");
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
@@ -1823,21 +1823,21 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                                .sourceDirectory = DirectoryOtherFiles,
                                                                .pFileName = file } });
     };
-    hz::GPUPipeline adapt = compute("PostLuminance.slang", "CSAdapt");
-    hz::GPUPipeline metering = compute("PostMetering.slang", "CSMain");
-    hz::GPUPipeline downsample = compute("PostBloomDownsample.slang", "CSMain");
-    hz::GPUPipeline upsample = compute("PostBloomUpsample.slang", "CSMain");
+    hz::GPUPipeline adapt = compute("PostProcess/Luminance.slang", "CSAdapt");
+    hz::GPUPipeline histogramPipeline = compute("PostProcess/LuminanceHistogram.slang", "CSMain");
+    hz::GPUPipeline downsample = compute("PostProcess/BloomDownsample.slang", "CSMain");
+    hz::GPUPipeline upsample = compute("PostProcess/BloomUpsample.slang", "CSMain");
     hz::GPUPipeline tone =
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
-                                                         .pFileName = "PostToneMap.slang" },
+                                                         .pFileName = "PostProcess/ToneMap.slang" },
                                          .colorTargets = { { .Format = hz::Format::R32G32B32A32_SFLOAT } } });
     hz::GPUPipeline deferred =
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
-                                                         .pFileName = "DeferredLighting.slang" },
+                                                         .pFileName = "Lighting/DeferredLighting.slang" },
                                          .colorTargets = { { .Format = DeferredLighting::ColorFormat } } });
     const std::filesystem::path editorShaders = shaders.parent_path().parent_path() / "Editor/Shaders";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, editorShaders.string().c_str());
@@ -1876,12 +1876,12 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                   .stages = { { .stage = SHADER_STAGE_COMP, .pSource = source, .sourceSize = Size, .pEntryPoint = entry } } } });
     };
 
-    hz::GPUPipeline seedMetering = helper(seedSource, sizeof(seedSource) - 1, "CSMeteringScene");
+    hz::GPUPipeline seedHistogramInput = helper(seedSource, sizeof(seedSource) - 1, "CSMeteringScene");
     hz::GPUPipeline seedSelection = helper(seedSource, sizeof(seedSource) - 1, "CSSelectionMask");
     hz::GPUPipeline movingPeak = helper(seedSource, sizeof(seedSource) - 1, "CSMovingPeak");
     hz::GPUPipeline reader = helper(kCookbookTextureReadback, sizeof(kCookbookTextureReadback) - 1, "CSMain");
-    ASSERT_TRUE(adapt.IsValid() && metering.IsValid() && downsample.IsValid() &&
-                upsample.IsValid() && tone.IsValid() && seedMetering.IsValid() && movingPeak.IsValid() && reader.IsValid() &&
+    ASSERT_TRUE(adapt.IsValid() && histogramPipeline.IsValid() && downsample.IsValid() &&
+                upsample.IsValid() && tone.IsValid() && seedHistogramInput.IsValid() && movingPeak.IsValid() && reader.IsValid() &&
                 deferred.IsValid());
     const auto image = [&](uint32_t Width, uint32_t Height, hz::Format Format)
     {
@@ -1895,7 +1895,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     };
     constexpr hz::Format rgba = hz::Format::R32G32B32A32_SFLOAT, scalar = hz::Format::R32_SFLOAT;
     hz::GPUTexture       source = image(1, 1, rgba), black = image(1, 1, rgba), average = image(1, 1, scalar), mapped = image(1, 1, rgba);
-    hz::GPUTexture       meteringScene = image(65, 3, rgba), histogram = image(64, 4, hz::Format::R32_UINT);
+    hz::GPUTexture       histogramInput = image(65, 3, rgba), histogram = image(64, 4, hz::Format::R32_UINT);
     hz::GPUTexture       previous = image(1, 1, scalar), adapted = image(1, 1, scalar);
     hz::GPUTexture       impulse = image(9, 9, rgba), blurred = image(9, 9, PostEffects::BloomFormat);
     hz::GPUSampler       sampler = context.CreateSampler(
@@ -2099,9 +2099,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         commands.EndRendering();
         read(packedLighting, lightingOffsets[probe]);
     }
-    const auto meter = [&](const hz::GPUTexture& input)
+    const auto buildHistogram = [&](const hz::GPUTexture& input)
     {
-        commands.SetPipeline(metering);
+        commands.SetPipeline(histogramPipeline);
         commands.SetRootConstant({ input.GetSrvIndex(), histogram.GetUavIndex(), std::bit_cast<uint32_t>(1024.0f) });
         commands.Dispatch(histogram.GetHeight(), 1, 1, { .sampledTextures = { &input }, .storageTextures = { &histogram } });
     };
@@ -2118,12 +2118,12 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         commands.Dispatch(1, 1, 1, dependencies.Get());
         read(adapted, offset);
     };
-    meter(black);
+    buildHistogram(black);
     adaptExposure(false, 0.0f, 8);
-    commands.SetPipeline(seedMetering);
-    commands.SetRootConstant({ meteringScene.GetUavIndex() });
-    commands.Dispatch(9, 1, 1, { .storageTextures = { &meteringScene } });
-    meter(meteringScene);
+    commands.SetPipeline(seedHistogramInput);
+    commands.SetRootConstant({ histogramInput.GetUavIndex() });
+    commands.Dispatch(9, 1, 1, { .storageTextures = { &histogramInput } });
+    buildHistogram(histogramInput);
     adaptExposure(false, 0.0f, 12);
     Clear(previous, 128.0f);
     adaptExposure(true, 1.0f / 3.0f, 13);
@@ -2328,7 +2328,7 @@ TEST_F(SceneAssetLoaderTest, RendererMaskUsesReferenceDitherAndDistanceCutoffWhi
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
-                                                         .pFileName = "Geometry.slang" },
+                                                         .pFileName = "Geometry/Geometry.slang" },
                                          .colorTargets = { { .Format = hz::Format::R8G8B8A8_UNORM },
                                                            { .Format = hz::Format::R8G8B8A8_UNORM },
                                                            { .Format = hz::Format::R8G8B8A8_UNORM },
@@ -2475,9 +2475,9 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
                                                                 .sourceDirectory = DirectoryOtherFiles,
                                                                 .pFileName = file } });
     };
-    const hz::GPUPipeline temporal = pipeline("TemporalAA.slang", "CSMain");
-    const hz::GPUPipeline horizon = pipeline("GTAO.slang", "CSMain");
-    const hz::GPUPipeline upsample = pipeline("GTAO.slang", "BlurMain");
+    const hz::GPUPipeline temporal = pipeline("PostProcess/TemporalAA.slang", "CSMain");
+    const hz::GPUPipeline horizon = pipeline("Lighting/GTAO.slang", "CSMain");
+    const hz::GPUPipeline upsample = pipeline("Lighting/GTAO.slang", "BlurMain");
     const hz::GPUPipeline denoise = pipeline("ScreenSpaceDenoise/SSDReflectionSpatialAccumulation.slang", "main");
     ASSERT_TRUE(temporal.IsValid() && horizon.IsValid() && upsample.IsValid() && denoise.IsValid());
     // Resolve each nested shader through the same runtime source path as Renderer.
