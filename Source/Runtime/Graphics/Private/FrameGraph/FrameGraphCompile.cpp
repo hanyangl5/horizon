@@ -71,8 +71,7 @@ static void CullPasses(FrameGraph& Graph)
         for (uint32_t I = 0; I < Pass.TextureUseCount && !Live; ++I)
         {
             const FrameGraphTextureUse& Use = Graph.TextureUses[Pass.FirstTextureUse + I];
-            Live = IsWrite(Use.Access) && Graph.Textures[Use.Texture.Index].Kind != FrameGraphResourceKind::History &&
-                   Graph.TextureNeeded[Use.Texture.Index];
+            Live = IsWrite(Use.Access) && Graph.TextureNeeded[Use.Texture.Index];
         }
         for (uint32_t I = 0; I < Pass.BufferUseCount && !Live; ++I)
         {

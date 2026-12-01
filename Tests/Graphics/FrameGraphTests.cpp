@@ -83,6 +83,26 @@ TEST_F(FrameGraphTest, DisabledProducersCullTheirChainAndResolveOptionalReadsToN
     EXPECT_FALSE(hz::CompileFrameGraph(Graph));
 }
 
+TEST_F(FrameGraphTest, CurrentHistoryReadKeepsTemporalResolveAlive)
+{
+    const hz::FrameGraphTexture History = Texture(hz::Format::R32G32B32A32_SFLOAT, 0, true);
+    const hz::FrameGraphTexture Output = hz::ImportFrameGraphTexture(Graph, { .Name = "Backbuffer", .Output = true });
+    const hz::FrameGraphPass Temporal = Pass("Temporal", { { History, hz::FrameGraphAccessReadHistory }, { History, hz::FrameGraphAccessWrite } });
+    const hz::FrameGraphPass Post = Pass("Post", { { History, hz::FrameGraphAccessReadOptional }, { Output, hz::FrameGraphAccessWrite } });
+    Pass("PreviousFrameReader", { { History, hz::FrameGraphAccessReadHistory } }, true);
+
+    ASSERT_TRUE(hz::ResizeFrameGraph(Graph, 64, 64));
+    EXPECT_TRUE(Live(Temporal));
+    hz::FinishFrameGraphFrame(Graph);
+    EXPECT_TRUE(Graph->Textures[History.Index].HistoryValid);
+
+    hz::SetFrameGraphPassEnabled(Graph, Post, false);
+    ASSERT_TRUE(hz::CompileFrameGraph(Graph));
+    EXPECT_FALSE(Live(Temporal));
+    hz::FinishFrameGraphFrame(Graph);
+    EXPECT_FALSE(Graph->Textures[History.Index].HistoryValid);
+}
+
 TEST_F(FrameGraphTest, TransientTexturesShareOnlyWithDisjointLifetimesAndMatchingDescs)
 {
     const hz::FrameGraphTexture Output = hz::ImportFrameGraphTexture(Graph, { .Name = "Backbuffer", .Output = true });

@@ -223,7 +223,7 @@ const GPUTexture* GetFrameGraphTexture(const FrameGraphContext& Context, FrameGr
     case FrameGraphResourceKind::Imported:
         return Entry.pImported;
     case FrameGraphResourceKind::History:
-        return &Entry.HistoryTextures[Entry.HistoryCurrent];
+        return Entry.Produced ? &Entry.HistoryTextures[Entry.HistoryCurrent] : nullptr;
     default:
         return Entry.Physical == UINT32_MAX ? nullptr : &Graph.Physical[Entry.Physical].Texture;
     }
