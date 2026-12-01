@@ -4,7 +4,7 @@ void ClipSelectionSurface(PSInput Input)
     GpuMaterialData Material = Materials.Load<GpuMaterialData>(Input.MaterialData.x * sizeof(GpuMaterialData));
     if (Material.AlphaMode == 1)
     {
-        SamplerState SurfaceSampler = SamplerDescriptorHeap[SamplerIndex];
+        SamplerState SurfaceSampler = SamplerDescriptorHeap[MaterialSamplerIndex];
         float Alpha = Material.BaseColorFactor.a;
         if (Material.BaseColorTexture != INVALID_TEXTURE)
         {

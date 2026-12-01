@@ -49,7 +49,7 @@ float4 UnpackFragment(uint2 Packed)
     {
         return;
     }
-    SamplerState Sampler = SamplerDescriptorHeap[SamplerIndex];
+    SamplerState Sampler = SamplerDescriptorHeap[MaterialSamplerIndex];
     float4       EmissiveColor = float4(Mat.EmissiveFactor, 0);
     if (Mat.EmissiveTexture != INVALID_TEXTURE)
     {
@@ -83,7 +83,7 @@ float4 UnpackFragment(uint2 Packed)
     float                               NdotL = saturate(dot(N, -normalize(Light.LightDirection.xyz)));
     // Visibility comes from the shadow map: the ray traced buffer is traced from the opaque surface behind the
     // fragment, so its value describes a different point and would darken glass in front of a shadowed wall.
-    LightingBindings ShadowBindings = { ShadowMapIndex,          ShadowSamplerIndex, INVALID_TEXTURE, INVALID_TEXTURE, INVALID_TEXTURE,
+    LightingBindings ShadowBindings = { ShadowMapIndex,          ShadowComparisonSamplerIndex, INVALID_TEXTURE, INVALID_TEXTURE, INVALID_TEXTURE,
                                        EnvironmentSamplerIndex, INVALID_TEXTURE,    INVALID_TEXTURE };
     const float      Visibility = ShadowVisibility(Input.WorldPosition, Light, ShadowBindings);
 

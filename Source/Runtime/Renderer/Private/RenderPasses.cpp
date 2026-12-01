@@ -35,7 +35,7 @@ struct GeometryBindingConstants
     uint32_t InstancesIndex;
     uint32_t MaterialsIndex;
     uint32_t TexturesIndex;
-    uint32_t SamplerIndex;
+    uint32_t MaterialSamplerIndex;
 };
 static_assert(sizeof(GeometryBindingConstants) == 5 * sizeof(uint32_t));
 
@@ -99,7 +99,7 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
         .InstancesIndex = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
         .MaterialsIndex = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
         .TexturesIndex = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
-        .SamplerIndex = Sampler.GetIndex(),
+        .MaterialSamplerIndex = Sampler.GetIndex(),
     };
     Cmd.SetRootConstants(Binding, GeometryBindingSlot);
 
@@ -806,7 +806,7 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
                            .Lighting = { .LightingFrame = LightFrame,
                                          .TraceShadows = LightingData.RTShadowEnabled != 0,
                                          .ShadowConeRadius = ShadowConeRadius,
-                                         .ShadowSampler = &Shadows->GetSampler(),
+                                         .ShadowComparisonSampler = &Shadows->GetShadowComparisonSampler(),
                                          .Environment = SkyEnvironment,
                                          .Irradiance = SkyIrradiance,
                                          .BRDFLut = &Environment->GetBrdfLut(),

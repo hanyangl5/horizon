@@ -13,7 +13,7 @@ cbuffer RootConstant0
     uint BaseColorMetallicIndex;
     uint DepthIndex;
     uint ShadowMapIndex;
-    uint ShadowSamplerIndex;
+    uint ShadowComparisonSamplerIndex;
     uint EnvironmentIndex;
     uint IrradianceIndex;
     uint BrdfLutIndex;
@@ -127,7 +127,7 @@ float4 PSMain(PSInput Input): SV_Target0
         Traced.GetDimensions(LowSize.x, LowSize.y);
         Upsample = UpsampleRT(Pixel.xy, Size, LowSize, length(WorldPos - Frame[0].Eye.xyz), DepthTexture, Frame[0]);
     }
-    LightingBindings Bindings = { ShadowMapIndex, ShadowSamplerIndex,      EnvironmentIndex, IrradianceIndex,
+    LightingBindings Bindings = { ShadowMapIndex, ShadowComparisonSamplerIndex,      EnvironmentIndex, IrradianceIndex,
                                   BrdfLutIndex,   EnvironmentSamplerIndex, RtShadowAOIndex,  RtReflectionIndex };
     float            Visibility = 1.0;
     float            AO = 1.0;

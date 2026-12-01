@@ -10,8 +10,8 @@ void PSShadow(PSInput Input)
         if (Material.BaseColorTexture != INVALID_TEXTURE)
         {
             Texture2D<float4> Base = ResourceDescriptorHeap[NonUniformResourceIndex(Material.BaseColorTexture)];
-            SamplerState      Sampler = SamplerDescriptorHeap[SamplerIndex];
-            Alpha *= Base.Sample(Sampler, Input.Uv).a;
+            SamplerState      AlphaMaskSampler = SamplerDescriptorHeap[MaterialSamplerIndex];
+            Alpha *= Base.Sample(AlphaMaskSampler, Input.Uv).a;
         }
         clip(Alpha - Material.AlphaCutoff);
     }

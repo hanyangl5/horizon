@@ -17,7 +17,7 @@ struct DeferredLightingConstants
     uint32_t BaseColorMetallicIndex;
     uint32_t DepthIndex;
     uint32_t ShadowMapIndex;
-    uint32_t ShadowSamplerIndex;
+    uint32_t ShadowComparisonSamplerIndex;
     uint32_t EnvironmentIndex;
     uint32_t IrradianceIndex;
     uint32_t BrdfLutIndex;
@@ -56,7 +56,7 @@ void DeferredLighting::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
         .BaseColorMetallicIndex = Dependencies.Sample(GBuffer.BaseColorMetallic),
         .DepthIndex = Dependencies.Sample(GBuffer.Depth),
         .ShadowMapIndex = Dependencies.Sample(Resources.ShadowMap),
-        .ShadowSamplerIndex = LightingSamplerIndex(Resources.ShadowSampler),
+        .ShadowComparisonSamplerIndex = LightingSamplerIndex(Resources.ShadowComparisonSampler),
         .EnvironmentIndex = Dependencies.Sample(Resources.Environment),
         .IrradianceIndex = Dependencies.Sample(Resources.Irradiance),
         .BrdfLutIndex = Dependencies.Sample(Resources.BRDFLut),

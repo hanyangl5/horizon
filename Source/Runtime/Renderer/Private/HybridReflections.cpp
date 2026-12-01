@@ -337,7 +337,7 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Resources.Read(Light.LocalLights);
         P.Resources.Read(Light.ActiveLocalLights);
         P.Bind.Samplers[1] = Wrap.GetIndex();
-        P.Bind.Samplers[5] = Light.ShadowSampler->GetIndex();
+        P.Bind.Samplers[5] = Light.ShadowComparisonSampler->GetIndex();
         P.Bind.Samplers[6] = Wrap.GetIndex();
         P.Store(Curr, Hits[Curr]);
         P.Store(2 + Curr, Radiance[Curr]);

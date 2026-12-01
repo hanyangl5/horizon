@@ -10,7 +10,7 @@ cbuffer RootConstant0
     uint  InstancesIndex;
     uint  MaterialsIndex;
     uint  TexturesIndex;
-    uint  SamplerIndex;
+    uint  MaterialSamplerIndex;
     uint  PositionsIndex;
     uint  NormalsIndex;
     uint  TexcoordsIndex;
@@ -21,7 +21,7 @@ cbuffer RootConstant0
     uint  OitMaxNodes;
     uint  LightingFrameIndex;
     uint  ShadowMapIndex;
-    uint  ShadowSamplerIndex;
+    uint  ShadowComparisonSamplerIndex;
     uint  EnvironmentIndex;
     uint  IrradianceIndex;
     uint  BrdfLutIndex;
@@ -183,7 +183,7 @@ void RunAlphaTest(float Alpha, float AlphaThreshold, float2 Pixel)
 
 PSOutput PSMain(PSInput Input, bool FrontFace : SV_IsFrontFace)
 {
-    SamplerState      SurfaceSampler = SamplerDescriptorHeap[SamplerIndex];
+    SamplerState      SurfaceSampler = SamplerDescriptorHeap[MaterialSamplerIndex];
     ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
     GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Input.MaterialData.x * sizeof(GpuMaterialData));
 

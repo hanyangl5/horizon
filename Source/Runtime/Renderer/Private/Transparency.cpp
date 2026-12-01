@@ -13,7 +13,7 @@ struct TransparencyConstants
     uint32_t InstancesIndex = UINT32_MAX;
     uint32_t MaterialsIndex = UINT32_MAX;
     uint32_t TexturesIndex = UINT32_MAX;
-    uint32_t SamplerIndex = UINT32_MAX;
+    uint32_t MaterialSamplerIndex = UINT32_MAX;
     uint32_t PositionsIndex = UINT32_MAX;
     uint32_t NormalsIndex = UINT32_MAX;
     uint32_t TexcoordsIndex = UINT32_MAX;
@@ -24,7 +24,7 @@ struct TransparencyConstants
     uint32_t OitMaxNodes = 0;
     uint32_t LightingFrameIndex = UINT32_MAX;
     uint32_t ShadowMapIndex = UINT32_MAX;
-    uint32_t ShadowSamplerIndex = UINT32_MAX;
+    uint32_t ShadowComparisonSamplerIndex = UINT32_MAX;
     uint32_t EnvironmentIndex = UINT32_MAX;
     uint32_t IrradianceIndex = UINT32_MAX;
     uint32_t BrdfLutIndex = UINT32_MAX;
@@ -132,10 +132,10 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
         Constants.InstancesIndex = Gpu.instances.GetSrvIndex();
         Constants.MaterialsIndex = Gpu.materials.GetSrvIndex();
         Constants.TexturesIndex = Gpu.textures.GetSrvIndex();
-        Constants.SamplerIndex = SurfaceSampler.GetIndex();
+        Constants.MaterialSamplerIndex = SurfaceSampler.GetIndex();
         Constants.DrawsIndex = Draws.GetDrawData(Backing).GetSrvIndex();
         Constants.ShadowMapIndex = Lighting.ShadowMap ? Lighting.ShadowMap->GetSrvIndex() : UINT32_MAX;
-        Constants.ShadowSamplerIndex = Lighting.ShadowSampler ? Lighting.ShadowSampler->GetIndex() : UINT32_MAX;
+        Constants.ShadowComparisonSamplerIndex = Lighting.ShadowComparisonSampler ? Lighting.ShadowComparisonSampler->GetIndex() : UINT32_MAX;
         Constants.EnvironmentIndex = Lighting.Environment ? Lighting.Environment->GetSrvIndex() : UINT32_MAX;
         Constants.IrradianceIndex = Lighting.Irradiance ? Lighting.Irradiance->GetSrvIndex() : UINT32_MAX;
         Constants.BrdfLutIndex = Lighting.BRDFLut ? Lighting.BRDFLut->GetSrvIndex() : UINT32_MAX;

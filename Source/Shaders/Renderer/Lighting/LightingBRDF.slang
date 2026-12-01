@@ -9,7 +9,7 @@
 struct LightingBindings
 {
     uint ShadowMap;
-    uint ShadowSampler;
+    uint ShadowComparisonSampler;
     uint Environment;
     uint Irradiance;
     uint BrdfLut;
@@ -38,7 +38,7 @@ float3 PBRFresnel(float3 F0, float CosTheta)
 
 float ShadowVisibility(float3 WorldPosition, LightingFrameData Light, LightingBindings Bindings)
 {
-    if (Light.ShadowEnabled == 0 || Bindings.ShadowMap == 0xffffffffu || Bindings.ShadowSampler == 0xffffffffu)
+    if (Light.ShadowEnabled == 0 || Bindings.ShadowMap == 0xffffffffu || Bindings.ShadowComparisonSampler == 0xffffffffu)
     {
         return 1.0;
     }
@@ -54,7 +54,7 @@ float ShadowVisibility(float3 WorldPosition, LightingFrameData Light, LightingBi
         return 1.0;
     }
     Texture2D<float>       Map = ResourceDescriptorHeap[Bindings.ShadowMap];
-    SamplerComparisonState Comparison = SamplerDescriptorHeap[Bindings.ShadowSampler];
+    SamplerComparisonState ShadowComparisonSampler = SamplerDescriptorHeap[Bindings.ShadowComparisonSampler];
     uint                   Width;
     uint                   Height;
     Map.GetDimensions(Width, Height);
@@ -64,7 +64,7 @@ float ShadowVisibility(float3 WorldPosition, LightingFrameData Light, LightingBi
     {
         for (int X = -Radius; X <= Radius; ++X)
         {
-            Visibility += Map.SampleCmpLevelZero(Comparison, UV + float2(X, Y) / float2(Width, Height), Projected.z - Light.ShadowBias);
+            Visibility += Map.SampleCmpLevelZero(ShadowComparisonSampler, UV + float2(X, Y) / float2(Width, Height), Projected.z - Light.ShadowBias);
         }
     }
     return Visibility / float((2 * Radius + 1) * (2 * Radius + 1));

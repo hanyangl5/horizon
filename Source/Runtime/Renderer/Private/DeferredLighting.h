@@ -44,7 +44,7 @@ struct LightingResources
     bool                  TraceShadows = false;
     float                 ShadowConeRadius = 0;
     const hz::GPUTexture* ShadowMap = nullptr;
-    const hz::GPUSampler* ShadowSampler = nullptr;
+    const hz::GPUSampler* ShadowComparisonSampler = nullptr;
     const hz::GPUTexture* RTShadowAO = nullptr;
     const hz::GPUTexture* RTReflection = nullptr;
     // Ambient occlusion for indirect light only; the pass never darkens direct light or the sky.

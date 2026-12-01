@@ -28,9 +28,9 @@ ShadowMap::ShadowMap(hz::RenderContext& Context): Context(Context)
                                                 .depthStencilFormat = DepthFormat,
                                                 .indirectDrawId = true,
                                                 .Name = "Renderer.ShadowMap" });
-    Sampler = Context.CreateSampler(
+    ShadowComparisonSampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .CompareFunc = CMP_LEQUAL });
-    SurfaceSampler = Context.CreateSampler();
+    AlphaMaskSampler = Context.CreateSampler();
     for (uint32_t Index = 0; Index < ShadowFrames.Size(); ++Index)
     {
         ShadowFrames[Index] = Context.CreateBuffer({ .Size = sizeof(FrameData),
@@ -42,7 +42,7 @@ ShadowMap::ShadowMap(hz::RenderContext& Context): Context(Context)
                                                      .Descriptors = DESCRIPTOR_TYPE_BUFFER,
                                                      .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     }
-    ASSERT(Pipeline.IsValid() && Sampler.IsValid());
+    ASSERT(Pipeline.IsValid() && ShadowComparisonSampler.IsValid());
 }
 
 // Slots 0..7 of the RootConstant0 block shared with Geometry.slang.
@@ -55,7 +55,7 @@ struct ShadowBindingConstants
     uint32_t InstancesIndex;
     uint32_t MaterialsIndex;
     uint32_t TexturesIndex;
-    uint32_t SamplerIndex;
+    uint32_t MaterialSamplerIndex;
 };
 static_assert(sizeof(ShadowBindingConstants) == 8 * sizeof(uint32_t));
 
@@ -139,7 +139,7 @@ void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, co
         .InstancesIndex = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
         .MaterialsIndex = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
         .TexturesIndex = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
-        .SamplerIndex = SurfaceSampler.GetIndex(),
+        .MaterialSamplerIndex = AlphaMaskSampler.GetIndex(),
     };
     Commands.SetRootConstants(Binding);
     Commands.SetRootConstant({ Draws.GetDrawData(Backing).GetSrvIndex() }, GeometryDrawSlot);

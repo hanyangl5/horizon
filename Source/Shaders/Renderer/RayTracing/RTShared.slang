@@ -129,7 +129,7 @@ float TraceRTShadow(RaytracingAccelerationStructure Scene, RayDesc Ray, bool Alp
 LightingBindings RTLightingBindings()
 {
     LightingBindings B;
-    B.ShadowMap = B.ShadowSampler = B.RtShadowAO = B.RtReflection = INVALID_TEXTURE;
+    B.ShadowMap = B.ShadowComparisonSampler = B.RtShadowAO = B.RtReflection = INVALID_TEXTURE;
     B.Environment = EnvironmentIndex;
     B.Irradiance = IrradianceIndex;
     B.BrdfLut = BrdfIndex;
