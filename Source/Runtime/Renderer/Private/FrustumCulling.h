@@ -9,9 +9,9 @@ class FrustumCulling
 {
 public:
     explicit FrustumCulling(hz::RenderContext& Context);
-    void                 Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::SceneView& View, const hz::GpuDrawList& Draws,
-                                 bool Culling = true);
+    void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::SceneView& View, const hz::GpuDrawList& Draws,
+                 bool Culling = true);
 
 private:
-    hz::GPUPipeline                  Pipeline;
+    hz::GPUPipeline Pipeline;
 };

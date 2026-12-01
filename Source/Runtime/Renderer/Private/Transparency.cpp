@@ -40,9 +40,10 @@ static_assert(sizeof(TransparencyConstants) == 28 * sizeof(uint32_t));
 
 Transparency::Transparency(hz::RenderContext& Context, hz::Format DepthFormat)
 {
-    ClearPipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ClearMain" } }, .pFileName = "Geometry/Transparency.slang" },
-          .Name = "Renderer.OIT.Clear" });
+    ClearPipeline =
+        Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ClearMain" } },
+                                                        .pFileName = "Geometry/Transparency.slang" },
+                                        .Name = "Renderer.OIT.Clear" });
     GatherPipeline =
         Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSTransparent" } },
@@ -51,9 +52,10 @@ Transparency::Transparency(hz::RenderContext& Context, hz::Format DepthFormat)
                                          .depthStencilFormat = DepthFormat,
                                          .indirectDrawId = true,
                                          .Name = "Renderer.OIT.Gather" });
-    ResolvePipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ResolveMain" } }, .pFileName = "Geometry/Transparency.slang" },
-          .Name = "Renderer.OIT.Resolve" });
+    ResolvePipeline =
+        Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ResolveMain" } },
+                                                        .pFileName = "Geometry/Transparency.slang" },
+                                        .Name = "Renderer.OIT.Resolve" });
     SurfaceSampler = Context.CreateSampler();
     ASSERT(ClearPipeline.IsValid() && GatherPipeline.IsValid() && ResolvePipeline.IsValid() && SurfaceSampler.IsValid());
 }

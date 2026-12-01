@@ -76,7 +76,7 @@ private:
     hz::FrameResource<Readback> ExposureReadback;
     uint64_t                    HistoryGeneration = 0;
     hz::GPUSampler     Sampler;
-    hz::GPUPipeline    LuminanceHistogramPipeline;
+    hz::GPUPipeline             LuminanceHistogramPipeline;
     hz::GPUPipeline    AdaptationPipeline;
     hz::GPUPipeline    BloomDownsamplePipeline;
     hz::GPUPipeline    BloomUpsamplePipeline;

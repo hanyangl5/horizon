@@ -69,7 +69,8 @@ struct RenderTargets
 
 struct RenderViewState
 {
-    RenderViewState(hz::RenderContext& Context, RayTracingScene& RayScene, const hz::GPUTexture& Noise, const hz::FrameResources& Resources):
+    RenderViewState(hz::RenderContext& Context, RayTracingScene& RayScene, const hz::GPUTexture& Noise,
+                    const hz::FrameResources& Resources):
         Upload(Resources), RayTracing(Context, RayScene, Noise), PostProcessing(Context, Resources), Graph(hz::InitFrameGraph(&Context))
     {
     }

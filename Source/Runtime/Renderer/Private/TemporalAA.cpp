@@ -18,9 +18,9 @@ struct TemporalAAConstants
 
 TemporalAA::TemporalAA(hz::RenderContext& Context)
 {
-    Pipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } }, .pFileName = "PostProcess/TemporalAA.slang" },
-          .Name = "Renderer.TemporalAA" });
+    Pipeline = Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
+                                                               .pFileName = "PostProcess/TemporalAA.slang" },
+                                               .Name = "Renderer.TemporalAA" });
     ASSERT(Pipeline.IsValid());
 }
 

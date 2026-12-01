@@ -244,10 +244,7 @@ bool IsFrameGraphHistoryValid(const FrameGraphContext& Context, FrameGraphTextur
     return IsFrameGraphHistoryValid(Context.Graph, Texture);
 }
 
-bool IsFrameGraphHistoryValid(const FrameGraph& Graph, FrameGraphTexture Texture)
-{
-    return Graph.Textures[Texture.Index].HistoryValid;
-}
+bool IsFrameGraphHistoryValid(const FrameGraph& Graph, FrameGraphTexture Texture) { return Graph.Textures[Texture.Index].HistoryValid; }
 
 const GPUBuffer* GetFrameGraphBuffer(const FrameGraphContext& Context, FrameGraphBuffer Buffer)
 {
