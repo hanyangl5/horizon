@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Core/IContainer.h"
+#include "Graphics/FrameResources.h"
 #include "Graphics/RenderContext.h"
 
 enum class ToneMappingMode : uint32_t
@@ -42,7 +42,6 @@ struct PostEffectsTargets
     // Start directly at the metered luminance when history is invalid.
     bool                  AdaptedValid = false;
     float                 InversePreExposure = 1.0f;
-    uint32_t              FrameIndex = 0;
 };
 
 class PostEffects
@@ -51,8 +50,8 @@ public:
     static constexpr hz::Format AdaptedFormat = hz::Format::R32_SFLOAT;
     static constexpr hz::Format BloomFormat = hz::Format::B10G11R11_UFLOAT;
 
-    PostEffects(hz::RenderContext& Context, uint32_t FrameCount);
-    float GetPreExposure(uint32_t FrameIndex, hz::Span<hz::SubmitHandle> Submissions, bool HistoryValid) const;
+    PostEffects(hz::RenderContext& Context, const hz::FrameResources& Resources);
+    float GetPreExposure(bool HistoryValid) const;
     // Rebuilds the tone map pipeline when the output format changes.
     void Resize(hz::Format OutputFormat);
     void Execute(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget, float DeltaSeconds,
@@ -68,8 +67,14 @@ private:
 
     hz::RenderContext& Context;
     hz::GPUBuffer      ExposureScaleBuffer;
-    hz::GPUBuffer      ExposureReadback;
-    uint32_t           ValidReadbacks = 0;
+    struct Readback
+    {
+        hz::GPUBuffer Buffer;
+        uint64_t      Generation = 0;
+    };
+    const hz::FrameResources&   Resources;
+    hz::FrameResource<Readback> ExposureReadback;
+    uint64_t                    HistoryGeneration = 0;
     hz::GPUSampler     Sampler;
     hz::GPUPipeline    LuminanceHistogramPipeline;
     hz::GPUPipeline    AdaptationPipeline;

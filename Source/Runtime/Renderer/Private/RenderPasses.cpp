@@ -90,7 +90,7 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
                              .loadAction = LOAD_ACTION_CLEAR,
                              .storeAction = STORE_ACTION_STORE,
                              .ClearValue = { .Depth = 1.0f } },
-    }, Draws.GetDependencies(*Frame.Buffer, View, &Draws.GetCommands(View.FrameIndex, Draws.GetOpaqueList())));
+    }, Draws.GetDependencies(*Frame.Buffer, View, &Draws.GetCommands(Draws.GetOpaqueList())));
     Cmd.SetViewport(0, 0, (float)Width, (float)Height);
     Cmd.SetScissor(0, 0, Width, Height);
     Cmd.SetPipeline(Pipeline);
@@ -103,10 +103,10 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
     };
     Cmd.SetRootConstants(Binding, GeometryBindingSlot);
 
-    Cmd.SetRootConstant({ Draws.GetDrawData(View.FrameIndex).GetSrvIndex() }, GeometryDrawSlot);
-    if (Draws.GetCount(View.FrameIndex))
+    Cmd.SetRootConstant({ Draws.GetDrawData().GetSrvIndex() }, GeometryDrawSlot);
+    if (Draws.GetCount())
     {
-        Cmd.DrawIndirect(Draws.GetCommands(View.FrameIndex, Draws.GetOpaqueList()), 0, Draws.GetCount(View.FrameIndex));
+        Cmd.DrawIndirect(Draws.GetCommands(Draws.GetOpaqueList()), 0, Draws.GetCount());
     }
     Cmd.EndRendering();
     Cmd.EndGpuTimestamp();
@@ -119,7 +119,7 @@ struct FrameInputs
     hz::BufferSrv        Frame;
     const FrameData&     Camera;
     const Matrix4&       Pose;
-    hz::FrameUpload&     Upload;
+    hz::FrameUploadBuffer& Upload;
     uint32_t             FrameNumber;
     bool                 WindowEncoding;
     bool                 FirstView;
@@ -290,7 +290,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                                         {
                                                             const FrameInputs& Frame = Inputs(Pass);
                                                             static_cast<SkinningPass*>(UserData)->Execute(
-                                                                Pass.Commands, *Frame.View.Skinning, Frame.View.FrameIndex);
+                                                                Pass.Commands, *Frame.View.Skinning);
                                                         },
                                                         .UserData = SkinningCompute.Get(),
                                                         .Buffers = WriteSkinned,
@@ -580,8 +580,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                                      .PreviousAdapted = hz::GetFrameGraphHistory(Pass, Targets.AdaptedLuminance),
                                                      .Adapted = hz::GetFrameGraphTexture(Pass, Targets.AdaptedLuminance),
                                                      .AdaptedValid = hz::IsFrameGraphHistoryValid(Pass, Targets.AdaptedLuminance),
-                                                     .InversePreExposure = 1.0f / Frame.Camera.PreExposure,
-                                                     .FrameIndex = Frame.View.FrameIndex };
+                                                     .InversePreExposure = 1.0f / Frame.Camera.PreExposure };
                 for (uint32_t Level = 0; Level < PostEffectsTargets::BloomLevels; ++Level)
                 {
                     PostTargets.BloomDown[Level] = hz::GetFrameGraphTexture(Pass, Targets.BloomDown[Level]);
@@ -605,7 +604,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
 
 hz::SceneRenderer::SceneRenderer(RenderContext& RenderContext, RenderScene& RenderScene, AssetManager& AssetManager):
     Context(RenderContext), Scene(RenderScene), Assets(AssetManager), Draws(Context),
-    GpuSceneData(Scene, Assets, Context, { .frameCount = FrameCount }), Skinning(Scene, Assets, Context, { .FrameCount = FrameCount }),
+    GpuSceneData(Scene, Assets, Context), Skinning(Scene, Assets, Context),
     RayScene(Context)
 {
     ASSERT(Context.IsValid());
@@ -644,7 +643,7 @@ bool hz::SceneRenderer::Load(const RendererAssets& Files)
     {
         return false;
     }
-    Views.PushBack(MakeUnique<RenderViewState>(Context, RayScene, Noise, FrameCount));
+    Views.PushBack(MakeUnique<RenderViewState>(Context, RayScene, Noise, GpuSceneData.GetFrameResources()));
     BuildGraph(*Views[0]);
     return true;
 }
@@ -662,12 +661,10 @@ static Matrix4 CameraViewProjection(const Matrix4& Pose, const hz::Camera& Lens,
 void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target, CommandList& Commands, const SceneView& View,
                                float DeltaSeconds, bool FirstView, bool WindowEncoding, const RenderOverlay* Overlay)
 {
-    const uint32_t       FrameIndex = View.FrameIndex;
-    FrameUpload&         Upload = State.Upload;
+    FrameUploadBuffer&   Upload = State.Upload;
     FrameGraph*          Graph = State.Graph;
     const RenderTargets& Targets = State.Targets;
-    Upload.BeginFrame(FrameIndex);
-    const float PreExposure = State.PostProcessing.GetPreExposure(FrameIndex, Submissions, IsFrameGraphHistoryValid(*Graph, Targets.AdaptedLuminance));
+    const float PreExposure = State.PostProcessing.GetPreExposure(IsFrameGraphHistoryValid(*Graph, Targets.AdaptedLuminance));
     const hz::RenderCamera* Camera = Scene.GetCamera(State.CameraId);
     ASSERT(Camera);
     const hz::RenderCamera& CameraState = *Camera;
@@ -753,7 +750,7 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
             break;
         }
     }
-    LightingData.ShadowViewProjection = Shadows->Prepare(View, LightingData.LightDirection.getXYZ());
+    LightingData.ShadowViewProjection = Shadows->Prepare(View, LightingData.LightDirection.getXYZ(), Upload);
     const hz::GPUBuffer& TileMasks = hz::GetAllocatedFrameGraphBuffer(*Graph, Targets.TileLightBitMasks);
     const bool           Clustered = GClusteredLighting.GetBool() && LightingData.LocalLightCount &&
                            Clusters->Prepare(LightingData, Upload, TileMasks, Scene.GetLights(), ActiveLights, FrameValues);
@@ -787,7 +784,7 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
     hz::SetFrameGraphPassEnabled(Graph, State.TemporalAAPass, GTemporalAA.GetBool());
     hz::SetFrameGraphTextureImport(Graph, Targets.Output, &Target);
     // Stands for all of this frame's lists; passes fetch the individual lists from the draw list itself.
-    hz::SetFrameGraphBufferImport(Graph, Targets.DrawLists, &Draws.GetCommands(FrameIndex, Draws.GetOpaqueList()));
+    hz::SetFrameGraphBufferImport(Graph, Targets.DrawLists, &Draws.GetCommands(Draws.GetOpaqueList()));
     // Stands for every skinned stream; the passes fetch the streams through the draw list.
     hz::SetFrameGraphBufferImport(Graph, Targets.SkinnedVertices, Frame.Buffer);
     hz::SetFrameGraphPassEnabled(Graph, State.SkinningGraphPass, FirstView && Skinning.GetJobCount() > 0);
@@ -927,11 +924,7 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
             return false;
         }
     }
-    if (Submissions[NextFrame].IsValid())
-    {
-        Context.Wait(Submissions[NextFrame]);
-    }
-    if (!GpuSceneData.BeginFrame(GClusteredLighting.GetBool()))
+    if (!GpuSceneData.BeginFrame(GClusteredLighting.GetBool(), true))
     {
         return false;
     }
@@ -952,7 +945,7 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
     {
         if (I == Views.Size())
         {
-            Views.PushBack(MakeUnique<RenderViewState>(Context, RayScene, Noise, FrameCount));
+            Views.PushBack(MakeUnique<RenderViewState>(Context, RayScene, Noise, GpuSceneData.GetFrameResources()));
             BuildGraph(*Views[I]);
         }
         const RenderView& View = Requested.Data[I];
@@ -966,9 +959,8 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
     const SceneView SceneFrame = { .Scene = Scene,
                                    .GpuScene = GpuSceneData,
                                    .Assets = Assets,
-                                   .FrameIndex = NextFrame,
                                    .Skinning = &Skinning };
-    Skinning.Prepare(NextFrame);
+    Skinning.Prepare(GpuSceneData.GetFrameResources());
     Draws.Prepare(SceneFrame);
     ++FrameNumber;
     for (uint32_t I = 0; I < Requested.Count; ++I)
@@ -992,13 +984,7 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
         Commands.EndRendering();
     }
     const SubmitHandle Submission = Context.Submit(Commands, Backbuffer);
-    for (const UniquePtr<RenderViewState>& State : Views)
-    {
-        State->Upload.EndFrame(Submission);
-    }
     GpuSceneData.EndFrame(Submission);
-    Submissions[NextFrame] = Submission;
-    NextFrame = (NextFrame + 1) % FrameCount;
     if (Overlay.Submitted)
     {
         Overlay.Submitted(Overlay.UserData, Submission);

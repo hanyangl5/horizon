@@ -110,7 +110,7 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
         Commands.EndGpuTimestamp();
     }
     const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
-    const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
+    const hz::GPUBuffer&                DrawData = Draws.GetDrawData();
     const hz::GpuSceneBuffers&          Buffers = View.GpuScene.GetBuffers();
     const auto                          GetTextureSrv = [](const hz::GPUTexture* Texture)
     { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
@@ -188,7 +188,7 @@ void RayTracedEffects::ExecuteHybrid(hz::CommandList& Commands, hz::BufferSrv Fr
     {
         Hybrid = hz::MakeUnique<HybridReflections>(Context);
     }
-    const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
+    const hz::GPUBuffer&                DrawData = Draws.GetDrawData();
     const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
     Hybrid->Execute(Commands, HybridView, GBuffer, Lighting, { .Buffer = &DrawData, .Index = DrawData.GetSrvIndex() },
                     View.GpuScene.GetBuffers().materials, TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,

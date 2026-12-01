@@ -2,14 +2,14 @@
 
 #include "DeferredLighting.h"
 #include "Core/ICVar.h"
-#include "Graphics/FrameUpload.h"
+#include "Graphics/FrameUploadBuffer.h"
 #include "RendererConstants.h"
 
 extern hz::CVar GHybridReflections;
 
 struct HybridReflectionView
 {
-    hz::FrameUpload&      Upload;
+    hz::FrameUploadBuffer&      Upload;
     const FrameData&      Camera;
     const Matrix4&        Pose;
     const hz::GPUTexture& Output;

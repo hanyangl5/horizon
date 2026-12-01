@@ -14,7 +14,7 @@ static float QuantizeShadowExtent(float Extent)
     return Base * ceilf(Extent / Base * 8.0f) * 0.125f;
 }
 
-ShadowMap::ShadowMap(hz::RenderContext& Context): Context(Context)
+ShadowMap::ShadowMap(hz::RenderContext& Context)
 {
     Pipeline = Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                             { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSShadow" } },
@@ -31,17 +31,6 @@ ShadowMap::ShadowMap(hz::RenderContext& Context): Context(Context)
     ShadowComparisonSampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .CompareFunc = CMP_LEQUAL });
     AlphaMaskSampler = Context.CreateSampler();
-    for (uint32_t Index = 0; Index < ShadowFrames.Size(); ++Index)
-    {
-        ShadowFrames[Index] = Context.CreateBuffer({ .Size = sizeof(FrameData),
-                                                     .ElementCount = 1,
-                                                     .StructStride = sizeof(FrameData),
-                                                     .Name = "Renderer.ShadowCamera",
-                                                     .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                                     .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                                     .Descriptors = DESCRIPTOR_TYPE_BUFFER,
-                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-    }
     ASSERT(Pipeline.IsValid() && ShadowComparisonSampler.IsValid());
 }
 
@@ -59,7 +48,7 @@ struct ShadowBindingConstants
 };
 static_assert(sizeof(ShadowBindingConstants) == 8 * sizeof(uint32_t));
 
-Matrix4 ShadowMap::Prepare(const hz::SceneView& View, const Vector3& LightDirection)
+Matrix4 ShadowMap::Prepare(const hz::SceneView& View, const Vector3& LightDirection, hz::FrameUploadBuffer& Upload)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ShadowMap::Prepare");
     const Vector3 Z = -LightDirection;
@@ -114,38 +103,36 @@ Matrix4 ShadowMap::Prepare(const hz::SceneView& View, const Vector3& LightDirect
                                .InverseViewProjection = inverse(ViewProjection),
                                .Eye = Vector4(0, 0, 0, 1) };
 
-    const uint32_t Backing = View.FrameIndex;
-    const bool     CameraUpdated = Context.UpdateBuffer(ShadowFrames[Backing], 0, &Camera, sizeof(Camera));
-    ASSERT(CameraUpdated);
+    ShadowCamera = Upload.UploadStructured(&Camera, sizeof(Camera));
+    ASSERT(ShadowCamera.IsValid());
     return ViewProjection;
 }
 
 void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, const hz::GpuDrawList& Draws, const hz::GPUTexture& Depth)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ShadowMap::Execute");
-    const uint32_t Backing = View.FrameIndex;
     Commands.BeginGpuTimestamp("Shadow Map");
     Commands.BeginRendering({ .depthAttachment = { .pTexture = &Depth,
                                                    .loadAction = LOAD_ACTION_CLEAR,
                                                    .storeAction = STORE_ACTION_STORE,
                                                    .ClearValue = { .Depth = 1 } } },
-                            Draws.GetDependencies(ShadowFrames[Backing], View, &Draws.GetCommands(Backing, Draws.GetShadowCasterList())));
+                            Draws.GetDependencies(*ShadowCamera.Buffer, View, &Draws.GetCommands(Draws.GetShadowCasterList())));
     Commands.SetPipeline(Pipeline);
     Commands.SetViewport(0, 0, (float)Resolution, (float)Resolution);
     Commands.SetScissor(0, 0, Resolution, Resolution);
     const hz::GpuSceneBuffers&   Gpu = View.GpuScene.GetBuffers();
     const ShadowBindingConstants Binding = {
-        .FrameDataSrv = ShadowFrames[Backing].GetSrvIndex(),
+        .FrameDataSrv = ShadowCamera.Index,
         .InstancesSrv = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
         .MaterialsSrv = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
         .TexturesSrv = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
         .MaterialSampler = AlphaMaskSampler.GetIndex(),
     };
     Commands.SetRootConstants(Binding);
-    Commands.SetRootConstant({ Draws.GetDrawData(Backing).GetSrvIndex() }, GeometryDrawSlot);
-    if (Draws.GetCount(Backing))
+    Commands.SetRootConstant({ Draws.GetDrawData().GetSrvIndex() }, GeometryDrawSlot);
+    if (Draws.GetCount())
     {
-        Commands.DrawIndirect(Draws.GetCommands(Backing, Draws.GetShadowCasterList()), 0, Draws.GetCount(Backing));
+        Commands.DrawIndirect(Draws.GetCommands(Draws.GetShadowCasterList()), 0, Draws.GetCount());
     }
     Commands.EndRendering();
     Commands.EndGpuTimestamp();

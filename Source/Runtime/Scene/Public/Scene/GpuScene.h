@@ -2,7 +2,7 @@
 #pragma once
 
 #include "Scene/RenderScene.h"
-#include "Graphics/RenderContext.h"
+#include "Graphics/FrameResources.h"
 
 namespace hz
 {
@@ -49,7 +49,7 @@ struct GpuSceneBuffers
 };
 struct GpuSceneDesc
 {
-    uint32_t frameCount = 3;
+    uint32_t frameCount = FrameResources::DefaultFrameCount;
 };
 
 class GpuSceneData;
@@ -65,9 +65,10 @@ public:
     GpuScene& operator=(const GpuScene&) = delete;
 
     void                   Reserve(uint32_t primitiveCount, uint32_t meshBatchCount, uint32_t lightCount = 0, uint32_t cameraCount = 0);
-    // Updates the scene and stages its changes. Returns false without waiting when every frame is still in GPU use.
+    // Updates the scene and stages its changes. Optionally wait for the oldest in-flight submission.
     // Do not Update the scene or Reset history until EndFrame or CancelFrame.
-    bool                   BeginFrame(bool ReserveViewLightIndices = false);
+    bool                   BeginFrame(bool ReserveViewLightIndices = false, bool WaitForResources = false);
+    const FrameResources&  GetFrameResources() const;
     // Optional view indices follow the scene-order indices in activeLocalLights. Reserve them in BeginFrame.
     void                   Upload(CommandList& commands, Span<uint32_t> ViewLightIndices = {});
     // Marks the staged changes as uploaded and advances render history.

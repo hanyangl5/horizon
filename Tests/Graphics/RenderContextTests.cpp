@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "Graphics/FrameUpload.h"
+#include "Graphics/FrameUploadBuffer.h"
 #include "Platform/IOperatingSystem.h"
 
 #include <type_traits>
@@ -456,11 +456,17 @@ TEST(RenderContextLiveTest, RecreatesSwapchainAcrossResize)
 #endif
 }
 
-TEST(RenderContextLiveTest, FrameUploadReusesOnlyCompletedPartitions)
+TEST(RenderContextLiveTest, FrameUploadBufferReusesOnlyCompletedPartitions)
 {
 #if defined(_WINDOWS)
-    hz::RenderContext context({ .pAppName = "FrameUploadTest" });
-    hz::FrameUpload upload(context, 3, 8);
+    hz::RenderContext     context({ .pAppName = "FrameUploadBufferTest" });
+    hz::FrameResources    resources(context, 2);
+    hz::FrameUploadBuffer upload(resources, 8);
+    ASSERT_TRUE(resources.BeginFrame(false));
+    const uint32_t valueToDiscard = 42;
+    uint32_t       discardedOffset;
+    ASSERT_TRUE(upload.Upload(&valueToDiscard, sizeof(valueToDiscard), discardedOffset));
+    resources.CancelFrame();
     hz::GPUBuffer result = context.CreateBuffer({ .Size = 48,
                                                   .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                   .StartState = RESOURCE_STATE_COPY_DEST,
@@ -468,19 +474,20 @@ TEST(RenderContextLiveTest, FrameUploadReusesOnlyCompletedPartitions)
     hz::SubmitHandle last;
     for (uint32_t i = 0; i < 6; ++i)
     {
-        upload.BeginFrame(i % 3);
+        ASSERT_TRUE(resources.BeginFrame());
+
         const uint32_t value = 100 + i;
         uint32_t first, second;
         ASSERT_TRUE(upload.Upload(&i, sizeof(i), first));
         ASSERT_TRUE(upload.Upload(&value, sizeof(value), second));
-        EXPECT_EQ(first, (i % 3) * 8u);
+        EXPECT_EQ(first, (i % 2) * 8u);
         EXPECT_EQ(second, first + 4);
         uint32_t overflow;
         EXPECT_FALSE(upload.Upload(&value, sizeof(value), overflow));
         hz::CommandList& commands = context.AcquireCommandList();
         commands.CopyBuffer(result, 8 * i, upload.GetBuffer(), first, 8);
         last = context.Submit(commands);
-        upload.EndFrame(last);
+        resources.EndFrame(last);
     }
     context.Wait(last);
     const uint32_t* values = (const uint32_t*)result.Get()->pCpuMappedAddress;
@@ -494,12 +501,41 @@ TEST(RenderContextLiveTest, FrameUploadReusesOnlyCompletedPartitions)
 #endif
 }
 
+TEST(RenderContextLiveTest, FrameResourcesReadOnlySubmittedValues)
+{
+#if defined(_WINDOWS)
+    hz::RenderContext           context({ .pAppName = "FrameResourceReadbackTest" });
+    hz::FrameResources          resources(context, 2);
+    hz::FrameResource<uint32_t> value;
+
+    ASSERT_TRUE(resources.BeginFrame());
+    resources.Get(value) = 11;
+    hz::SubmitHandle submission = context.Submit(context.AcquireCommandList());
+    resources.EndFrame(submission);
+
+    ASSERT_TRUE(resources.BeginFrame());
+    submission = context.Submit(context.AcquireCommandList());
+    resources.EndFrame(submission);
+    context.Wait(submission);
+    ASSERT_NE(resources.GetLastCompleted(value), nullptr);
+    EXPECT_EQ(*resources.GetLastCompleted(value), 11u);
+
+    ASSERT_TRUE(resources.BeginFrame());
+    resources.Get(value) = 22;
+    resources.CancelFrame();
+    EXPECT_EQ(resources.GetLastCompleted(value), nullptr);
+#else
+    GTEST_SKIP() << "Requires D3D12";
+#endif
+}
+
 TEST(RenderContextLiveTest, StructuredUploadsKeepElementZeroAcrossFramePartitions)
 {
 #if defined(_WINDOWS)
-    hz::RenderContext context({ .pAppName = "StructuredFrameUploadTest", .enableGpuValidation = true });
-    hz::FrameUpload upload(context, 3, 2048);
-    const char source[] = R"(
+    hz::RenderContext     context({ .pAppName = "StructuredFrameUploadBufferTest", .enableGpuValidation = true });
+    hz::FrameResources    resources(context);
+    hz::FrameUploadBuffer upload(resources, 2048);
+    const char            source[] = R"(
         struct Camera { uint Words[56]; };
         struct Lighting { uint Words[52]; };
         cbuffer RootConstant0 { uint CameraIndex, LightIndex, OutputIndex; };
@@ -524,7 +560,8 @@ TEST(RenderContextLiveTest, StructuredUploadsKeepElementZeroAcrossFramePartition
     hz::SubmitHandle last;
     for (uint32_t i = 0; i < 6; ++i)
     {
-        upload.BeginFrame(i % 3);
+        ASSERT_TRUE(resources.BeginFrame());
+
         uint32_t camera[56] = {}, light[52] = {};
         camera[55] = 11 + i;
         light[51] = 71 + i;
@@ -546,7 +583,7 @@ TEST(RenderContextLiveTest, StructuredUploadsKeepElementZeroAcrossFramePartition
         commands.Dispatch(1, 1, 1, dependencies.Get());
         commands.CopyBuffer(result, i * 8, output, 0, 8);
         last = context.Submit(commands);
-        upload.EndFrame(last);
+        resources.EndFrame(last);
     }
     context.Wait(last);
     const uint32_t* values = (const uint32_t*)result.Get()->pCpuMappedAddress;

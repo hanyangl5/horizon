@@ -82,10 +82,9 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
     Commands.SetPipeline(ClearPipeline);
     Commands.SetRootConstants(Constants);
     Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16, 1, { .storageTextures = { &Heads }, .storageBuffers = { &Counters } });
-    const uint32_t Backing = View.FrameIndex;
-    if (Draws.GetCount(Backing))
+    if (Draws.GetCount())
     {
-        const hz::GPUBuffer& Indirect = Draws.GetCommands(Backing, Draws.GetTransparentList());
+        const hz::GPUBuffer& Indirect = Draws.GetCommands(Draws.GetTransparentList());
         hz::Dependencies     Dependencies = Draws.GetDependencies(*Frame.Buffer, View, &Indirect);
         Sampled.Clear();
         Buffers.Clear();
@@ -134,7 +133,7 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
         Constants.MaterialsSrv = Gpu.materials.GetSrvIndex();
         Constants.TexturesSrv = Gpu.textures.GetSrvIndex();
         Constants.MaterialSampler = SurfaceSampler.GetIndex();
-        Constants.DrawsSrv = Draws.GetDrawData(Backing).GetSrvIndex();
+        Constants.DrawsSrv = Draws.GetDrawData().GetSrvIndex();
         Constants.ShadowMapSrv = Lighting.ShadowMap ? Lighting.ShadowMap->GetSrvIndex() : UINT32_MAX;
         Constants.ShadowComparisonSampler = Lighting.ShadowComparisonSampler ? Lighting.ShadowComparisonSampler->GetIndex() : UINT32_MAX;
         Constants.EnvironmentSrv = Lighting.Environment ? Lighting.Environment->GetSrvIndex() : UINT32_MAX;
@@ -142,7 +141,7 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
         Constants.BrdfLutSrv = Lighting.BRDFLut ? Lighting.BRDFLut->GetSrvIndex() : UINT32_MAX;
         Constants.EnvironmentSampler = Lighting.EnvironmentSampler->GetIndex();
         Commands.SetRootConstants(Constants);
-        Commands.DrawIndirect(Indirect, 0, Draws.GetCount(Backing));
+        Commands.DrawIndirect(Indirect, 0, Draws.GetCount());
         Commands.EndRendering();
     }
     Constants.OitHeadsView = Heads.GetSrvIndex();

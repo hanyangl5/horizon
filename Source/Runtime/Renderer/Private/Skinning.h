@@ -12,7 +12,7 @@ class SkinningPass
 {
 public:
     explicit SkinningPass(hz::RenderContext& Context);
-    void Execute(hz::CommandList& Commands, const hz::GpuSkinning& Skinning, uint32_t FrameIndex);
+    void Execute(hz::CommandList& Commands, const hz::GpuSkinning& Skinning);
 
 private:
     hz::GPUPipeline Pipeline;

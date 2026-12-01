@@ -171,8 +171,7 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
                               const hz::GPUSampler& Sampler, bool TransparentEnabled, hz::RenderPrimitiveID Selected,
                               const hz::GPUTexture& Target, const hz::GPUTexture& Depth, uint32_t OriginX, uint32_t OriginY)
 {
-    const hz::GPUBuffer* Lists[] = { &Draws.GetCommands(View.FrameIndex, Draws.GetOpaqueList()),
-                                     &Draws.GetCommands(View.FrameIndex, Draws.GetTransparentList()) };
+    const hz::GPUBuffer* Lists[] = { &Draws.GetCommands(Draws.GetOpaqueList()), &Draws.GetCommands(Draws.GetTransparentList()) };
     const uint32_t       Count = TransparentEnabled ? 2u : 1u;
     hz::Dependencies     Dependencies = Draws.GetDependencies(*Frame.Buffer, View);
     Dependencies.indirectBuffers = { Lists, Count };
@@ -188,7 +187,7 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
     Cmd.SetViewport(-float(OriginX), -float(OriginY), float(Context.GetWidth()), float(Context.GetHeight()));
     Cmd.SetScissor(0, 0, Target.GetWidth(), Target.GetHeight());
     Cmd.SetPipeline(Selected.IsValid() ? MaskPipeline : PickPipeline);
-    if (Draws.GetCount(View.FrameIndex))
+    if (Draws.GetCount())
     {
         const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
         if (Selected.IsValid())
@@ -198,10 +197,10 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
         Cmd.SetRootConstant(
             { Frame.Index, Gpu.instances.GetSrvIndex(), Gpu.materials.GetSrvIndex(), UINT32_MAX, Sampler.GetIndex() },
             Geometry.BindingSlot);
-        Cmd.SetRootConstant({ Draws.GetDrawData(View.FrameIndex).GetSrvIndex() }, Geometry.DrawSlot);
+        Cmd.SetRootConstant({ Draws.GetDrawData().GetSrvIndex() }, Geometry.DrawSlot);
         for (uint32_t I = 0; I < Count; ++I)
         {
-            Cmd.DrawIndirect(*Lists[I], 0, Draws.GetCount(View.FrameIndex));
+            Cmd.DrawIndirect(*Lists[I], 0, Draws.GetCount());
         }
     }
     Cmd.EndRendering();

@@ -69,14 +69,14 @@ struct RenderTargets
 
 struct RenderViewState
 {
-    RenderViewState(hz::RenderContext& Context, RayTracingScene& RayScene, const hz::GPUTexture& Noise, uint32_t FrameCount):
-        Upload(Context, FrameCount), RayTracing(Context, RayScene, Noise), PostProcessing(Context, FrameCount), Graph(hz::InitFrameGraph(&Context))
+    RenderViewState(hz::RenderContext& Context, RayTracingScene& RayScene, const hz::GPUTexture& Noise, const hz::FrameResources& Resources):
+        Upload(Resources), RayTracing(Context, RayScene, Noise), PostProcessing(Context, Resources), Graph(hz::InitFrameGraph(&Context))
     {
     }
     ~RenderViewState() { hz::ExitFrameGraph(Graph); }
 
     hz::RenderCameraID CameraId;
-    hz::FrameUpload                        Upload;
+    hz::FrameUploadBuffer                  Upload;
     RayTracedEffects                       RayTracing;
     PostEffects                            PostProcessing;
     hz::FrameGraph*                        Graph = nullptr;
@@ -125,13 +125,10 @@ private:
     hz::GpuDrawList                           Draws;
     GPUPipeline                               PresentPipeline;
     Format                                    PresentFormat{};
-    static constexpr uint32_t                 FrameCount = 3;
-    uint32_t                                  NextFrame = 0;
     uint32_t                                  FrameNumber = 0;
     hz::GpuScene                              GpuSceneData;
     hz::GpuSkinning                           Skinning;
     hz::Array<hz::UniquePtr<RenderViewState>> Views;
     hz::GPUTexture                            Noise;
     RayTracingScene                           RayScene;
-    hz::SubmitHandle                          Submissions[FrameCount]{};
 };

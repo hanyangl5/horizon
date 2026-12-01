@@ -692,7 +692,7 @@ private:
     bool                      suspended = false;
     bool                      ready = false;
     uint32_t                  resourceCount = 0;
-    friend class FrameUpload;
+    friend class FrameUploadBuffer;
     friend class GPUBuffer;
     friend class GPUTexture;
     friend class GPUSampler;

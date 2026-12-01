@@ -69,34 +69,30 @@ public:
     Span<DrawGeometry> GetGeometries() const { return { Geometries.GetData(), Geometries.Size() }; }
     uint32_t           GetGeometryIndex(uint32_t DrawIndex) const { return GeometryIndices[DrawIndex]; }
     uint64_t           GetGeometryRevision() const { return GeometryRevision; }
-    const GPUBuffer&   GetDrawData(uint32_t Backing) const { return Frames[Backing].DrawData; }
-    const GPUBuffer&   GetCommands(uint32_t Backing, DrawListID List) const { return Frames[Backing].Lists[List.index]; }
+    const GPUBuffer&   GetDrawData() const { return *CurrentDrawData; }
+    const GPUBuffer&   GetCommands(DrawListID List) const { return Lists[List.index]; }
     // The renderer's standard lists, registered at construction.
     DrawListID         GetOpaqueList() const { return OpaqueList; }
     DrawListID         GetTransparentList() const { return TransparentList; }
     DrawListID         GetShadowCasterList() const { return ShadowCasterList; }
     Dependencies       GetDependencies(const GPUBuffer& Frame, const SceneView& View, const GPUBuffer* Indirect = nullptr) const;
     // The registered filters with each list's UAV index filled in, one DrawListFilter per list.
-    const GPUBuffer&   GetFilters(uint32_t Backing) const { return Frames[Backing].Filters; }
+    const GPUBuffer&   GetFilters() const { return FilterBuffer; }
     uint32_t           GetListCount() const { return ListCount; }
-    uint32_t           GetCount(uint32_t Backing) const { return Frames[Backing].Count; }
+    uint32_t           GetCount() const { return DrawData.Size(); }
 
 private:
-    struct Frame
-    {
-        GPUBuffer                       DrawData;
-        FixedArray<GPUBuffer, MaxLists> Lists;
-        GPUBuffer                       Filters;
-        uint32_t                        Capacity = 0;
-        uint32_t                        Count = 0;
-    };
     FixedArray<DrawListFilter, MaxLists> Filters;
     uint32_t                             ListCount = 0;
     DrawListID                           OpaqueList;
     DrawListID                           TransparentList;
     DrawListID                           ShadowCasterList;
     RenderContext&                       Context;
-    FixedArray<Frame, 3>                 Frames;
+    FrameResource<GPUBuffer>             DrawBuffers;
+    const GPUBuffer*                     CurrentDrawData = nullptr;
+    FixedArray<GPUBuffer, MaxLists>      Lists;
+    GPUBuffer                            FilterBuffer;
+    uint32_t                             ListCapacity = 0;
     Array<GpuDrawData>                   DrawData;
     Array<DrawGeometry>                  Geometries;
     Array<uint32_t>                      GeometryIndices;

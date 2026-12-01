@@ -47,8 +47,10 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingKeepsLightsOverlappingFarPlane)
     hz::RenderContext context({ .pAppName = "ClusteredLightingTest" });
     ClusteredLighting clusters(context);
     LightingFrameData frame;
-    hz::FrameUpload uploadArena(context, 3);
-    uploadArena.BeginFrame(1);
+    hz::FrameResources resources(context);
+    hz::FrameUploadBuffer    uploadArena(resources);
+    ASSERT_TRUE(resources.BeginFrame());
+
     hz::RenderLight   lights[2] = {};
     const float       depths[] = { 18.0f, 16.5f };
     uint32_t          active[] = { 0, 1 };
@@ -77,8 +79,10 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingFallsBackOnlyAboveVisibleLightLimi
     hz::RenderContext            context({ .pAppName = "ClusteredLightingTest" });
     ClusteredLighting            clusters(context);
     LightingFrameData            frame;
-    hz::FrameUpload uploadArena(context, 3);
-    uploadArena.BeginFrame(1);
+    hz::FrameResources           resources(context);
+    hz::FrameUploadBuffer        uploadArena(resources);
+    ASSERT_TRUE(resources.BeginFrame());
+
     constexpr uint32_t           count = ClusteredLighting::MaxClusteredLights + 1;
     std::vector<hz::RenderLight> lights(count);
     std::vector<uint32_t>        active(count);
@@ -130,7 +134,8 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, tests.string().c_str());
     hz::RenderContext context({ .pAppName = "ClusteredLightingTest", .enableGpuValidation = true });
     ClusteredLighting clusters(context);
-    hz::FrameUpload uploadArena(context, 3);
+    hz::FrameResources resources(context);
+    hz::FrameUploadBuffer    uploadArena(resources);
     hz::GPUPipeline   compare =
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CompareLighting" } },
                                                         .sourceDirectory = DirectoryOtherFiles,
@@ -205,7 +210,8 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
         const bool        secondBatch = counts[step] == 33;
         const uint32_t    first = secondBatch ? PrefixCount : 0;
         const uint32_t    count = PrefixCount + counts[step] - first, width = step % 2 ? 63 : 65, height = 35;
-        uploadArena.BeginFrame(step % 3);
+        ASSERT_TRUE(resources.BeginFrame());
+
         LightingFrameData frame;
         Matrix4           vp = Matrix4::perspectiveRH(PI / 2, float(height) / width, 0.1f, 16);
         vp.setRow(0, vp.getRow(0) + vp.getRow(3) * (0.5f / width));
@@ -242,7 +248,7 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
         commands.Dispatch((width + 7) / 8, (height + 7) / 8, 5, { .buffers = buffers, .storageBuffers = { &output } });
         commands.CopyBuffer(readback, 0, output, 0, width * height * 5 * 16);
         const hz::SubmitHandle submission = context.Submit(commands);
-        uploadArena.EndFrame(submission);
+        resources.EndFrame(submission);
         context.Wait(submission);
         const float* values = (const float*)readback.Get()->pCpuMappedAddress;
         if (secondBatch)

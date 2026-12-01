@@ -43,7 +43,7 @@ static uint32_t DepthBin(float Depth, float Near, float BinScale)
     return uint32_t(fminf(fmaxf((Depth - Near) * BinScale, 0), float(CLUSTER_DEPTH_BIN_COUNT - 1)));
 }
 
-bool ClusteredLighting::Prepare(LightingFrameData& Frame, hz::FrameUpload& Upload, const hz::GPUBuffer& TileLightBitMasks,
+bool ClusteredLighting::Prepare(LightingFrameData& Frame, hz::FrameUploadBuffer& Upload, const hz::GPUBuffer& TileLightBitMasks,
                                 hz::Span<hz::RenderLight> Lights, hz::Span<uint32_t> Active, const FrameData& Camera)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ClusteredLighting::Prepare");

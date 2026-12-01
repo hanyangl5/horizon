@@ -10,7 +10,6 @@ cbuffer RootConstant0
     uint MaterialsSrv;
     uint FiltersSrv;
     uint FilterCount;
-    uint StatisticsUav;
     uint DrawCount;
     uint CullingEnabled;
 };
@@ -125,14 +124,6 @@ bool IsAABBInFrustum(AABB Box, float4x4 Vp, float4x4 InverseVP)
 }
 
 [shader("compute")]
-[numthreads(1, 1, 1)]
-void ClearStatistics()
-{
-    RWByteAddressBuffer Statistics = ResourceDescriptorHeap[StatisticsUav];
-    Statistics.Store4(0, uint4(0, 0, 0, 0));
-}
-
-[shader("compute")]
 [numthreads(64, 1, 1)]
 void CSMain(uint3 ID : SV_DispatchThreadID)
 {
@@ -145,7 +136,6 @@ void CSMain(uint3 ID : SV_DispatchThreadID)
     ByteAddressBuffer           Instances = ResourceDescriptorHeap[InstancesSrv];
     ByteAddressBuffer           Materials = ResourceDescriptorHeap[MaterialsSrv];
     StructuredBuffer<DrawListFilter> Filters = ResourceDescriptorHeap[FiltersSrv];
-    RWByteAddressBuffer         Statistics = ResourceDescriptorHeap[StatisticsUav];
     uint4                       Object = Draws.Load4(ID.x * 48);
     uint                        IndexCount = Draws.Load(ID.x * 48 + 44);
     uint                        BoundsOffset = Object.x * 192 + 160;
@@ -163,11 +153,5 @@ void CSMain(uint3 ID : SV_DispatchThreadID)
                               (Filter.FrustumCull == 0 || Keep);
         Commands.Store(ID.x * 20, ID.x);
         Commands.Store4(ID.x * 20 + 4, uint4(IndexCount, Selected ? 1 : 0, 0, 0));
-    }
-    if (Keep)
-    {
-        uint Ignored;
-        Statistics.InterlockedAdd(0, 1, Ignored);
-        Statistics.InterlockedAdd(4, IndexCount / 3, Ignored);
     }
 }

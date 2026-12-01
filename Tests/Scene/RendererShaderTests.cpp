@@ -206,12 +206,8 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
                                                         .sourceDirectory = DirectoryOtherFiles,
                                                         .pFileName = "Geometry/FrustumCulling.slang" } });
-    hz::GPUPipeline Clear =
-        context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ClearStatistics" } },
-                                                        .sourceDirectory = DirectoryOtherFiles,
-                                                        .pFileName = "Geometry/FrustumCulling.slang" } });
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
-    ASSERT_TRUE(pipeline.IsValid() && Clear.IsValid());
+    ASSERT_TRUE(pipeline.IsValid());
     FrameData          camera = { .Eye = Vector4(0, 0, 0, 1) };
     hz::RenderInstance instances[5];
     const float        bounds[5][6] = { { -.2f, -.2f, .2f, .2f, .2f, .8f },
@@ -258,11 +254,6 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                                         .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
                                         .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER_RAW });
     }
-    hz::GPUBuffer      statistics = context.CreateBuffer({ .Size = 16,
-                                                           .ElementCount = 4,
-                                                           .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
-                                                           .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
-                                                           .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER_RAW });
     // Opaque and masked, blended, uncullable casters, and opaque draws whose material has tag bit 2.
     const uint32_t opaqueModes = hz::DrawListAlphaMode(hz::MaterialAlphaMode::Opaque) | hz::DrawListAlphaMode(hz::MaterialAlphaMode::Mask);
     hz::DrawListFilter filters[ListCount] = { { .AlphaModes = opaqueModes },
@@ -272,7 +263,7 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
     for (uint32_t i = 0; i < ListCount; ++i)
         filters[i].CommandsUav = outputs[i].GetUavIndex();
     hz::GPUBuffer  filterBuffer = input(filters, sizeof(filters), sizeof(hz::DrawListFilter));
-    hz::GPUBuffer  readback = context.CreateBuffer({ .Size = ListCount * 100 + 16,
+    hz::GPUBuffer  readback = context.CreateBuffer({ .Size = ListCount * 100,
                                                      .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                      .StartState = RESOURCE_STATE_COPY_DEST,
                                                      .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
@@ -283,7 +274,7 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                                                { 2.75f, -.25f, 3.75f, 3.25f, .25f, 4.25f },
                                                { 3.75f, -.25f, -2.25f, 4.25f, .25f, -1.75f },
                                                { -20, -20, -20, 30, 20, 20 } };
-    const uint32_t visibleMasks[] = { 0x19, 0x19, 0x12 }, triangleCounts[] = { 10, 10, 7 };
+    const uint32_t visibleMasks[] = { 0x19, 0x19, 0x12 };
     for (uint32_t cameraCase = 0; cameraCase < 3; ++cameraCase)
     {
         SCOPED_TRACE(cameraCase);
@@ -307,21 +298,16 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
         {
             SCOPED_TRACE(culling);
             hz::CommandList& commands = context.AcquireCommandList();
-            commands.SetPipeline(Clear);
-            commands.SetRootConstant({ statistics.GetUavIndex() }, 6);
-            commands.Dispatch(1, 1, 1, { .storageBuffers = { &statistics } });
             commands.SetPipeline(pipeline);
             commands.SetRootConstant({ frame.GetSrvIndex(), drawBuffer.GetSrvIndex(), instanceBuffer.GetSrvIndex(),
-                                       materialBuffer.GetSrvIndex(), filterBuffer.GetSrvIndex(), ListCount, statistics.GetUavIndex(), 5,
-                                       culling ? 1u : 0u });
+                                       materialBuffer.GetSrvIndex(), filterBuffer.GetSrvIndex(), ListCount, 5, culling ? 1u : 0u });
             commands.Dispatch(1, 1, 1,
                               { .buffers = { &frame, &drawBuffer, &instanceBuffer, &materialBuffer, &filterBuffer },
-                                .storageBuffers = { &outputs[0], &outputs[1], &outputs[2], &outputs[3], &statistics } });
+                                .storageBuffers = { &outputs[0], &outputs[1], &outputs[2], &outputs[3] } });
             for (uint32_t i = 0; i < ListCount; ++i)
             {
                 commands.CopyBuffer(readback, i * 100, outputs[i], 0, 100);
             }
-            commands.CopyBuffer(readback, ListCount * 100, statistics, 0, 16);
             context.Wait(context.Submit(commands));
             const uint32_t* data = (const uint32_t*)readback.Get()->pCpuMappedAddress;
             ASSERT_NE(data, nullptr);
@@ -340,8 +326,6 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                     EXPECT_EQ(args[4], 0u);
                 }
             }
-            EXPECT_EQ(data[ListCount * 25], culling ? (cameraCase == 2 ? 2u : 3u) : 5u);
-            EXPECT_EQ(data[ListCount * 25 + 1], culling ? triangleCounts[cameraCase] : 15u);
         }
     }
 }
@@ -476,7 +460,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
         }
 
         ASSERT_TRUE(gpu.BeginFrame());
-        const hz::SceneView  view = { .Scene = scene, .GpuScene = gpu, .Assets = assetManager, .FrameIndex = pass % 3 };
+        const hz::SceneView view = { .Scene = scene, .GpuScene = gpu, .Assets = assetManager };
         hz::CommandList& commands = context.AcquireCommandList();
 
         gpu.Upload(commands);
@@ -507,7 +491,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
             commands.SetRootConstant({ rayScene.GetSceneTLAS().GetSrvIndex(), output.GetUavIndex() });
             commands.Dispatch(1, 1, 1, { .storageBuffers = { &output }, .pShared = &sceneDependencies });
             commands.CopyBuffer(readback, 0, output, 0, 16);
-            commands.CopyBuffer(readback, 16, draws.GetCommands(view.FrameIndex, draws.GetOpaqueList()), 0, prepared.Count * 20);
+            commands.CopyBuffer(readback, 16, draws.GetCommands(draws.GetOpaqueList()), 0, prepared.Count * 20);
         }
 
         const hz::SubmitHandle submission = context.Submit(commands);
@@ -1674,8 +1658,10 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
     ClusteredLighting clusters(context);
-    hz::FrameUpload uploadArena(context, 3);
-    uploadArena.BeginFrame(1);
+    hz::FrameResources resources(context);
+    hz::FrameUploadBuffer    uploadArena(resources);
+    ASSERT_TRUE(resources.BeginFrame());
+
     LightingFrameData glassFrame;
     // Both lights cover the front glass, on opposite sides of it. Neither reaches the back pane.
     hz::RenderLight   glassLights[2];
@@ -1959,8 +1945,10 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     const uint32_t activeLights[] = { 4, 0, 2, 1, 3, 5 };
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
     ClusteredLighting clusters(context);
-    hz::FrameUpload uploadArena(context, 3);
-    uploadArena.BeginFrame(1);
+    hz::FrameResources resources(context);
+    hz::FrameUploadBuffer    uploadArena(resources);
+    ASSERT_TRUE(resources.BeginFrame());
+
     LightingFrameData localFrame = { .LightDirection = Vector4(0, 0, -1, 1), .LightColor = Vector4(1, 0, 0, 1) };
     hz::RenderLight   sourceLights[TF_ARRAY_COUNT(lights)];
     for (uint32_t i = 0; i < TF_ARRAY_COUNT(lights); ++i)

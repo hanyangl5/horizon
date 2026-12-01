@@ -29,8 +29,8 @@ class GpuScene
 {
 public:
     GpuScene(RenderScene& scene, AssetManager& assetManager, RenderContext& context, const GpuSceneDesc& desc = {});
-    // Extracts World and fills staging. Returns false when every frame is still in GPU use; never waits.
-    bool BeginFrame();
+    // Extracts World and fills staging. Optionally waits when all frames are in flight.
+    bool BeginFrame(bool ReserveViewLightIndices = false, bool WaitForResources = false);
     void Upload(CommandList& commands);
     // Clears uploaded dirty state and advances render history.
     void EndFrame(SubmitHandle submission);
@@ -57,7 +57,7 @@ gpuScene.EndFrame(context.Submit(commands, &backbuffer));
 
 - 每张表为每个 索引 记一个待上传标记和待上传列表，提取时标记，`EndFrame` 清除。标记跨多次 `Update` 累积。
 - `BeginFrame` 把待上传 索引 合并成 range 写入 staging；active list 变化时整表上传，`instanceIndices` 按 range 上传。
-- 每个帧槽有一块持久映射的 `CPU_TO_GPU` staging，按 `SubmitHandle` 回收（默认三份）；空间不足时换更大的一块，旧块延迟释放。
+- 每个帧槽有一块持久映射的 `CPU_TO_GPU` staging，由 `FrameResources` 按提交 fence 统一回收；空间不足时换更大的一块，旧块延迟释放。
 - `CommandList::CopyBufferRegions` 一次拷贝多个 range，每张表只做一对 barrier。
 - 常驻 buffer 用 `GPU_ONLY` 和 raw SRV。range 过多时再切换到 compute scatter，届时再加 UAV；阈值由 profile 决定，不影响 buffer layout。
 

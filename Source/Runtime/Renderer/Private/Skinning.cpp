@@ -18,18 +18,17 @@ SkinningPass::SkinningPass(hz::RenderContext& Context)
     ASSERT(Pipeline.IsValid());
 }
 
-void SkinningPass::Execute(hz::CommandList& Commands, const hz::GpuSkinning& Skinning, uint32_t FrameIndex)
+void SkinningPass::Execute(hz::CommandList& Commands, const hz::GpuSkinning& Skinning)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("SkinningPass::Execute");
     if (!Skinning.GetJobCount())
     {
         return;
     }
-    const SkinningConstants Constants = { .JobsSrv = Skinning.GetJobs(FrameIndex).GetSrvIndex(),
-                                          .PaletteSrv = Skinning.GetPalette(FrameIndex).GetSrvIndex() };
+    const SkinningConstants Constants = { .JobsSrv = Skinning.GetJobs().GetSrvIndex(), .PaletteSrv = Skinning.GetPalette().GetSrvIndex() };
     Commands.BeginGpuTimestamp("Skinning");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Skinning.GetMaxVertexCount() + 63) / 64, Skinning.GetJobCount(), 1, Skinning.GetDependencies(FrameIndex));
+    Commands.Dispatch((Skinning.GetMaxVertexCount() + 63) / 64, Skinning.GetJobCount(), 1, Skinning.GetDependencies());
     Commands.EndGpuTimestamp();
 }

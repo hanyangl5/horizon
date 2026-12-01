@@ -22,11 +22,7 @@ DrawListID GpuDrawList::AddList(const DrawListFilter& Filter)
 {
     ASSERT(ListCount < MaxLists && Filter.AlphaModes);
     Filters[ListCount] = Filter;
-    // Frames were sized for the previous lists; the next Prepare recreates them.
-    for (Frame& Backing : Frames)
-    {
-        Backing.Capacity = 0;
-    }
+    ListCapacity = 0;
     return { ListCount++ };
 }
 
@@ -156,55 +152,59 @@ void GpuDrawList::Prepare(const SceneView& View)
     {
         ++GeometryRevision;
     }
-    Frame& CurrentFrame = Frames[View.FrameIndex];
-    CurrentFrame.Count = DrawData.Size();
-    if (CurrentFrame.Count > CurrentFrame.Capacity || !CurrentFrame.Filters.IsValid())
+    GPUBuffer& DrawBuffer = View.GpuScene.GetFrameResources().Get(DrawBuffers);
+    CurrentDrawData = &DrawBuffer;
+    const uint32_t Count = DrawData.Size();
+    if (!DrawBuffer.IsValid() || DrawBuffer.GetSize() < uint64_t(Count) * sizeof(GpuDrawData))
     {
-        PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuDrawList::AllocateFrameBuffers");
-        CurrentFrame.Capacity = TF_MAX(64u, TF_MAX(CurrentFrame.Count, CurrentFrame.Capacity * 2));
-        CurrentFrame.DrawData = Context.CreateBuffer({ .Size = uint64_t(CurrentFrame.Capacity) * sizeof(GpuDrawData),
-                                                       .ElementCount = CurrentFrame.Capacity * (uint32_t)(sizeof(GpuDrawData) / 4),
-                                                       .Name = "Renderer.DrawData",
-                                                       .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                                       .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                                       .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW,
-                                                       .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-        const BufferDesc Arguments = { .Size = uint64_t(CurrentFrame.Capacity) * 20,
-                                       .ElementCount = CurrentFrame.Capacity * 5,
+        const uint64_t Size = TF_MAX(uint64_t(TF_MAX(64u, Count)) * sizeof(GpuDrawData), DrawBuffer.GetSize() * 2);
+        DrawBuffer = Context.CreateBuffer({ .Size = Size,
+                                            .ElementCount = uint32_t(Size / sizeof(uint32_t)),
+                                            .Name = "Renderer.DrawData",
+                                            .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                            .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                            .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW,
+                                            .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+        ASSERT(DrawBuffer.IsValid());
+    }
+    if (!ListCapacity || Count > ListCapacity)
+    {
+        ListCapacity = TF_MAX(64u, TF_MAX(Count, ListCapacity * 2));
+        const BufferDesc Arguments = { .Size = uint64_t(ListCapacity) * 20,
+                                       .ElementCount = ListCapacity * 5,
                                        .Name = "Renderer.IndirectDraws",
                                        .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                        .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
                                        .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER_RAW | DESCRIPTOR_TYPE_INDIRECT_BUFFER };
         for (uint32_t List = 0; List < ListCount; ++List)
         {
-            CurrentFrame.Lists[List] = Context.CreateBuffer(Arguments);
+            Lists[List] = Context.CreateBuffer(Arguments);
         }
-        CurrentFrame.Filters = Context.CreateBuffer({ .Size = sizeof(DrawListFilter) * MaxLists,
-                                                      .ElementCount = MaxLists,
-                                                      .StructStride = sizeof(DrawListFilter),
-                                                      .Name = "Renderer.DrawListFilters",
-                                                      .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                                      .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                                      .Descriptors = DESCRIPTOR_TYPE_BUFFER,
-                                                      .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-        ASSERT(CurrentFrame.DrawData.IsValid() && CurrentFrame.Filters.IsValid());
+        FilterBuffer = Context.CreateBuffer({ .Size = sizeof(DrawListFilter) * MaxLists,
+                                              .ElementCount = MaxLists,
+                                              .StructStride = sizeof(DrawListFilter),
+                                              .Name = "Renderer.DrawListFilters",
+                                              .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                              .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                              .Descriptors = DESCRIPTOR_TYPE_BUFFER,
+                                              .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+        ASSERT(DrawBuffer.IsValid() && FilterBuffer.IsValid());
         DrawListFilter Uploaded[MaxLists] = {};
         for (uint32_t List = 0; List < ListCount; ++List)
         {
             Uploaded[List] = Filters[List];
-            Uploaded[List].CommandsUav = CurrentFrame.Lists[List].GetUavIndex();
+            Uploaded[List].CommandsUav = Lists[List].GetUavIndex();
         }
-        const bool Written = Context.UpdateBuffer(CurrentFrame.Filters, 0, Uploaded, sizeof(Uploaded));
+        const bool Written = Context.UpdateBuffer(FilterBuffer, 0, Uploaded, sizeof(Uploaded));
         ASSERT(Written);
     }
-    if (!CurrentFrame.Count)
+    if (!Count)
     {
         return;
     }
     {
         PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuDrawList::UploadDrawData");
-        const bool Uploaded =
-            Context.UpdateBuffer(CurrentFrame.DrawData, 0, DrawData.GetData(), uint64_t(CurrentFrame.Count) * sizeof(GpuDrawData));
+        const bool Uploaded = Context.UpdateBuffer(DrawBuffer, 0, DrawData.GetData(), uint64_t(Count) * sizeof(GpuDrawData));
         ASSERT(Uploaded);
     }
 }
@@ -214,7 +214,7 @@ Dependencies GpuDrawList::GetDependencies(const GPUBuffer& Frame, const SceneVie
     Buffers.Clear();
     Textures.Clear();
     Buffers.PushBack(&Frame);
-    Buffers.PushBack(&GetDrawData(View.FrameIndex));
+    Buffers.PushBack(&GetDrawData());
     const GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
     if (Gpu.instances.IsValid())
     {

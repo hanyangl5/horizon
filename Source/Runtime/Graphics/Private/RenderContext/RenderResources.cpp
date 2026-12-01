@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Horizon */
 
-#include "Graphics/FrameUpload.h"
+#include "Graphics/FrameUploadBuffer.h"
 #include "Runtime/RHI/Private/RendererResourceAPI.h"
 #include "Resources/IResourceLoader.h"
 #include "TextureDescs.h"
@@ -14,49 +14,79 @@
 
 namespace hz
 {
-FrameUpload::FrameUpload(RenderContext& Context, uint32_t FrameCount, uint32_t BytesPerFrame): Context(Context), Capacity(BytesPerFrame)
+FrameResources::FrameResources(RenderContext& Context, uint32_t FrameCount): Context(Context)
 {
-    ASSERT(FrameCount && Capacity && Capacity % 4 == 0 && uint64_t(FrameCount) * Capacity <= UINT32_MAX);
-    const uint32_t Bytes = FrameCount * Capacity;
+    ASSERT(FrameCount);
     Submissions.Resize(FrameCount);
-    Buffer = Context.CreateBuffer({ .Size = Bytes,
-                                    .ElementCount = Bytes / 4,
-                                    .Name = "FrameUpload",
-                                    .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                    .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                    .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW,
-                                    .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
 }
 
-void FrameUpload::BeginFrame(uint32_t FrameIndex)
+bool FrameResources::BeginFrame(bool Wait)
 {
-    ASSERT(Partition == UINT32_MAX && FrameIndex < Submissions.Size());
-    if (Submissions[FrameIndex].IsValid())
+    ASSERT(!Open);
+    const SubmitHandle Previous = Submissions[Current].Handle;
+    if (Previous.IsValid() && !Context.IsComplete(Previous))
     {
-        Context.Wait(Submissions[FrameIndex]);
+        if (!Wait)
+        {
+            return false;
+        }
+        Context.Wait(Previous);
     }
-    Partition = FrameIndex;
-    ViewCount = 0;
-    Used = 0;
+    ++Recording;
+    Open = true;
+    return true;
 }
 
-void FrameUpload::EndFrame(SubmitHandle Submission)
+void FrameResources::EndFrame(SubmitHandle Submission)
 {
-    ASSERT(Partition < Submissions.Size() && Submission.IsValid());
-    Submissions[Partition] = Submission;
-    Partition = UINT32_MAX;
+    ASSERT(Open && Submission.IsValid());
+    Submissions[Current] = { .Handle = Submission, .Recording = Recording };
+    Current = (Current + 1) % Submissions.Size();
+    Open = false;
 }
 
-bool FrameUpload::Upload(const void* Data, uint32_t Size, uint32_t& ByteOffset)
+void FrameResources::CancelFrame()
 {
-    ASSERT(Partition < Submissions.Size() && Data && Size);
+    ASSERT(Open);
+    Open = false;
+}
+
+FrameUploadBuffer::FrameUploadBuffer(const FrameResources& Resources, uint32_t BytesPerFrame): Resources(Resources), Capacity(BytesPerFrame)
+{
+    const uint32_t FrameCount = Resources.Submissions.Size();
+    ASSERT(Capacity && Capacity % 4 == 0 && uint64_t(FrameCount) * Capacity <= UINT32_MAX);
+    const uint32_t Bytes = FrameCount * Capacity;
+    Buffer = Resources.Context.CreateBuffer({ .Size = Bytes,
+                                              .ElementCount = Bytes / 4,
+                                              .Name = "FrameUploadBuffer",
+                                              .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                              .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                              .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW,
+                                              .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+}
+
+void FrameUploadBuffer::BeginUpload()
+{
+    ASSERT(Resources.Open);
+    if (Recording != Resources.Recording)
+    {
+        Recording = Resources.Recording;
+        ViewCount = 0;
+        Used = 0;
+    }
+}
+
+bool FrameUploadBuffer::Upload(const void* Data, uint32_t Size, uint32_t& ByteOffset)
+{
+    BeginUpload();
+    ASSERT(Data && Size);
     if (Size > Capacity - Used)
     {
         LOGF(Error, "Frame upload exceeds its %u-byte partition", Capacity);
         return false;
     }
-    ByteOffset = Partition * Capacity + Used;
-    if (!Context.UpdateBuffer(Buffer, ByteOffset, Data, Size))
+    ByteOffset = Resources.Current * Capacity + Used;
+    if (!Resources.Context.UpdateBuffer(Buffer, ByteOffset, Data, Size))
     {
         return false;
     }
@@ -64,10 +94,11 @@ bool FrameUpload::Upload(const void* Data, uint32_t Size, uint32_t& ByteOffset)
     return true;
 }
 
-BufferSrv FrameUpload::UploadStructured(const void* Data, uint32_t Stride)
+BufferSrv FrameUploadBuffer::UploadStructured(const void* Data, uint32_t Stride)
 {
-    ASSERT(Partition < Submissions.Size() && Data && Stride && Stride % 4 == 0 && Stride <= 2048);
-    const uint32_t Remainder = (Partition * Capacity + Used) % Stride;
+    BeginUpload();
+    ASSERT(Data && Stride && Stride % 4 == 0 && Stride <= 2048);
+    const uint32_t Remainder = (Resources.Current * Capacity + Used) % Stride;
     const uint32_t Padding = Remainder ? Stride - Remainder : 0;
     if (uint64_t(Padding) + Stride > Capacity - Used)
     {
@@ -80,8 +111,8 @@ BufferSrv FrameUpload::UploadStructured(const void* Data, uint32_t Stride)
     {
         return {};
     }
-    const uint32_t Slot = ViewCount++ * Submissions.Size() + Partition;
-    return { .Buffer = &Buffer, .Index = setBufferStructuredSrv(Context.pRenderer, Buffer.Get(), Slot, Offset / Stride, Stride) };
+    const uint32_t Slot = ViewCount++ * Resources.Submissions.Size() + Resources.Current;
+    return { .Buffer = &Buffer, .Index = setBufferStructuredSrv(Resources.Context.pRenderer, Buffer.Get(), Slot, Offset / Stride, Stride) };
 }
 
 GPUBuffer::GPUBuffer(RenderContext* Context, Buffer* BufferValue, uint64_t BufferSize, ResourceMemoryUsage MemoryUsage,

@@ -70,13 +70,6 @@ struct GpuTableSource
     Span<RenderRange> ranges;
     bool              whole = false;
 };
-struct GpuSceneFrame
-{
-    GPUBuffer    staging;
-    uint64_t     Capacity = 0;
-    SubmitHandle submission;
-};
-
 template<typename T>
 static GpuTableSource MakeGpuTableSource(Span<T> Values, Span<RenderRange> Ranges, bool Whole = false)
 {
@@ -95,10 +88,8 @@ class GpuSceneData
 {
 public:
     GpuSceneData(RenderScene& Scene, AssetManager& AssetManagerValue, RenderContext& Context, const GpuSceneDesc& Desc):
-        scene(Scene), assetManager(AssetManagerValue), context(Context)
+        scene(Scene), assetManager(AssetManagerValue), context(Context), Resources(Context, Desc.frameCount)
     {
-        ASSERT(Desc.frameCount);
-        frames.Resize(Desc.frameCount);
         GPUBuffer* const  Buffers[] = { &buffers.primitives,        &buffers.instances,        &buffers.meshBatches,
                                         &buffers.instanceIndices,   &buffers.activePrimitives, &buffers.activeInstances,
                                         &buffers.activeMeshBatches, &buffers.localLights,      &buffers.cameras,
@@ -141,26 +132,13 @@ public:
         {
             context.DeferRelease(std::move(*Table.pBuffer));
         }
-        for (GpuSceneFrame& FrameValue : frames)
-        {
-            context.DeferRelease(std::move(FrameValue.staging));
-        }
     }
 
-    bool BeginFrame(bool ReserveViewLightIndices)
+    bool BeginFrame(bool ReserveViewLightIndices, bool WaitForResources)
     {
         PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuScene::BeginFrame");
         ASSERT(!open);
-        current = UINT32_MAX;
-        for (uint32_t I = 0; I < frames.Size() && current == UINT32_MAX; ++I)
-        {
-            const uint32_t Candidate = (next + I) % frames.Size();
-            if (!frames[Candidate].submission.IsValid() || context.IsComplete(frames[Candidate].submission))
-            {
-                current = Candidate;
-            }
-        }
-        if (current == UINT32_MAX)
+        if (!Resources.BeginFrame(WaitForResources))
         {
             return false;
         }
@@ -241,19 +219,19 @@ public:
         }
         viewLightStagingOffset = Staged;
         Staged += ViewLightBytes;
-        GpuSceneFrame& FrameValue = frames[current];
+        GPUBuffer& StagingBuffer = Resources.Get(Staging);
         {
             PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuScene::stage");
-            if (Staged > FrameValue.Capacity)
+            if (Staged > StagingBuffer.GetSize())
             {
-                FrameValue.Capacity = GrowCapacity(FrameValue.Capacity, Staged);
-                context.DeferRelease(std::move(FrameValue.staging));
-                FrameValue.staging = context.CreateBuffer({ .Size = FrameValue.Capacity,
-                                                            .Name = "GpuScene.Staging",
-                                                            .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                                            .StartState = RESOURCE_STATE_GENERIC_READ,
-                                                            .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-                ASSERT(FrameValue.staging.IsValid());
+                const uint64_t Capacity = GrowCapacity(StagingBuffer.GetSize(), Staged);
+                context.DeferRelease(std::move(StagingBuffer));
+                StagingBuffer = context.CreateBuffer({ .Size = Capacity,
+                                                       .Name = "GpuScene.Staging",
+                                                       .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                                       .StartState = RESOURCE_STATE_GENERIC_READ,
+                                                       .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+                ASSERT(StagingBuffer.IsValid());
             }
             for (uint32_t I = 0; I < kGpuTableCount; ++I)
             {
@@ -276,7 +254,7 @@ public:
                     {
                         Source = (const uint8_t*)Sources[I].Data + Region.dstOffset;
                     }
-                    const bool Written = context.UpdateBuffer(FrameValue.staging, Region.srcOffset, Source, Region.Size);
+                    const bool Written = context.UpdateBuffer(StagingBuffer, Region.srcOffset, Source, Region.Size);
                     ASSERT(Written);
                 }
             }
@@ -291,14 +269,13 @@ public:
     RenderContext&       context;
     GpuSceneBuffers      buffers;
     GpuTable             tables[kGpuTableCount];
-    Array<GpuSceneFrame> frames;
+    FrameResources           Resources;
+    FrameResource<GPUBuffer> Staging;
     Array<GpuLightData>  PackedLights;
     Array<uint32_t>      ActiveLocalLights;
     GpuAssetTables       assets;
     uint64_t             viewLightStagingOffset = 0;
     uint64_t             uploadedRevision = UINT64_MAX;
-    uint32_t             current = UINT32_MAX;
-    uint32_t             next = 0;
     bool                 open = false;
     bool                 recorded = false;
 };
@@ -321,9 +298,9 @@ void GpuScene::Reserve(uint32_t PrimitiveCount, uint32_t MeshBatchCount, uint32_
     }
 }
 
-bool GpuScene::BeginFrame(bool ReserveViewLightIndices)
+bool GpuScene::BeginFrame(bool ReserveViewLightIndices, bool WaitForResources)
 {
-    if (!Data->BeginFrame(ReserveViewLightIndices))
+    if (!Data->BeginFrame(ReserveViewLightIndices, WaitForResources))
     {
         return false;
     }
@@ -335,7 +312,7 @@ void GpuScene::Upload(CommandList& Commands, Span<uint32_t> ViewLightIndices)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuScene::Upload");
     ASSERT(Data->open && !Data->recorded);
-    const GpuSceneFrame& FrameValue = Data->frames[Data->current];
+    const GPUBuffer& StagingBuffer = Data->Resources.Get(Data->Staging);
     for (GpuTable& Table : Data->tables)
     {
         if (ViewLightIndices.Count && Table.pBuffer == &Data->buffers.activeLocalLights)
@@ -343,13 +320,13 @@ void GpuScene::Upload(CommandList& Commands, Span<uint32_t> ViewLightIndices)
             const uint64_t Bytes = uint64_t(ViewLightIndices.Count) * sizeof(uint32_t);
             const uint64_t Offset = uint64_t(Data->ActiveLocalLights.Size()) * sizeof(uint32_t);
             ASSERT(Bytes <= Offset && Offset + Bytes <= Table.Capacity);
-            const bool Written = Data->context.UpdateBuffer(FrameValue.staging, Data->viewLightStagingOffset, ViewLightIndices.Data, Bytes);
+            const bool Written = Data->context.UpdateBuffer(StagingBuffer, Data->viewLightStagingOffset, ViewLightIndices.Data, Bytes);
             ASSERT(Written);
             Table.regions.PushBack({ .srcOffset = Data->viewLightStagingOffset, .dstOffset = Offset, .Size = Bytes });
         }
         if (!Table.regions.Empty())
         {
-            Commands.CopyBufferRegions(*Table.pBuffer, FrameValue.staging, { Table.regions.GetData(), Table.regions.Size() });
+            Commands.CopyBufferRegions(*Table.pBuffer, StagingBuffer, { Table.regions.GetData(), Table.regions.Size() });
         }
     }
     Data->recorded = true;
@@ -359,7 +336,7 @@ void GpuScene::EndFrame(SubmitHandle Submission)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuScene::EndFrame");
     ASSERT(Data->open && Data->recorded && Submission.IsValid());
-    Data->frames[Data->current].submission = Submission;
+    Data->Resources.EndFrame(Submission);
     Data->scene.SetFrameLocked(false);
     Data->scene.AcknowledgeUploads();
     Data->scene.CommitHistory();
@@ -368,16 +345,18 @@ void GpuScene::EndFrame(SubmitHandle Submission)
     {
         Table.full = false;
     }
-    Data->next = (Data->current + 1) % Data->frames.Size();
     Data->open = false;
 }
 
 void GpuScene::CancelFrame()
 {
     ASSERT(Data->open);
+    Data->Resources.CancelFrame();
     Data->scene.SetFrameLocked(false);
     Data->open = false;
 }
+
+const FrameResources& GpuScene::GetFrameResources() const { return Data->Resources; }
 
 uint32_t GpuScene::GetActiveLocalLightCount() const { return Data->ActiveLocalLights.Size(); }
 

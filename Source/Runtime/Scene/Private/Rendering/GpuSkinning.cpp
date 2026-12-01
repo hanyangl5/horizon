@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Horizon */
 
 #include "Scene/GpuSkinning.h"
+#include "Graphics/FrameResources.h"
 #include "Scene/AssetManager.h"
 #include "Scene/MeshAsset.h"
 #include "Profiler/IProfiler.h"
@@ -24,23 +25,12 @@ public:
     GpuSkinningData(RenderScene& Scene, AssetManager& AssetManager, RenderContext& Context, const GpuSkinningDesc& Desc):
         Scene(Scene), AssetManager(AssetManager), Context(Context), Desc(Desc)
     {
-        ASSERT(Desc.FrameCount);
-        Palettes.Resize(Desc.FrameCount);
-        JobBuffers.Resize(Desc.FrameCount);
     }
     ~GpuSkinningData()
     {
         for (GpuSkinnedVertices& Vertices : Skinned)
         {
             Retire(Vertices);
-        }
-        for (GPUBuffer& Buffer : Palettes)
-        {
-            Context.DeferRelease(std::move(Buffer));
-        }
-        for (GPUBuffer& Buffer : JobBuffers)
-        {
-            Context.DeferRelease(std::move(Buffer));
         }
         hmfree(Slots);
     }
@@ -107,10 +97,11 @@ public:
         return Binding < Mesh.GetVertexBufferCount() && Mesh.GetVertexBuffer(Binding).IsValid();
     }
 
-    void Prepare(uint32_t Frame)
+    void Prepare(const FrameResources& Resources)
     {
         PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuSkinning::Prepare");
-        ASSERT(Frame < Palettes.Size());
+        Current = &Resources.Get(Uploads);
+
         for (GpuSkinnedVertices& Vertices : Skinned)
         {
             Seen.PushBack(false);
@@ -204,23 +195,24 @@ public:
         const Span<Matrix4> Matrices = Scene.GetSkinMatrices();
         if (!Jobs.Empty())
         {
-            ReserveUpload(Palettes[Frame], (uint64_t)Matrices.Count * sizeof(Matrix4), "GpuSkinning.Palette");
-            ReserveUpload(JobBuffers[Frame], (uint64_t)Jobs.Size() * sizeof(GpuSkinningJob), "GpuSkinning.Jobs");
-            const bool Uploaded =
-                Context.UpdateBuffer(Palettes[Frame], 0, Matrices.Data, (uint64_t)Matrices.Count * sizeof(Matrix4)) &&
-                Context.UpdateBuffer(JobBuffers[Frame], 0, Jobs.GetData(), (uint64_t)Jobs.Size() * sizeof(GpuSkinningJob));
+            ReserveUpload(Current->Palette, (uint64_t)Matrices.Count * sizeof(Matrix4), "GpuSkinning.Palette");
+            ReserveUpload(Current->Jobs, (uint64_t)Jobs.Size() * sizeof(GpuSkinningJob), "GpuSkinning.Jobs");
+            const bool Uploaded = Context.UpdateBuffer(Current->Palette, 0, Matrices.Data, (uint64_t)Matrices.Count * sizeof(Matrix4)) &&
+                                  Context.UpdateBuffer(Current->Jobs, 0, Jobs.GetData(), (uint64_t)Jobs.Size() * sizeof(GpuSkinningJob));
             ASSERT(Uploaded);
         }
-        PreparedFrame = Frame;
     }
 
-    Dependencies GetDependencies(uint32_t Frame) const
+    Dependencies GetDependencies() const
     {
-        ASSERT(Frame == PreparedFrame);
+        if (Jobs.Empty())
+        {
+            return {};
+        }
         Reads.Clear();
         Writes.Clear();
-        Reads.PushBack(&Palettes[Frame]);
-        Reads.PushBack(&JobBuffers[Frame]);
+        Reads.PushBack(&Current->Palette);
+        Reads.PushBack(&Current->Jobs);
         for (const MeshAsset* Mesh : JobMeshes)
         {
             Reads.PushBack(&Mesh->GetVertexBuffer(Desc.PositionBinding));
@@ -248,8 +240,13 @@ public:
     AssetManager&                   AssetManager;
     RenderContext&                  Context;
     GpuSkinningDesc                 Desc;
-    Array<GPUBuffer>                Palettes;
-    Array<GPUBuffer>                JobBuffers;
+    struct UploadBuffers
+    {
+        GPUBuffer Palette;
+        GPUBuffer Jobs;
+    };
+    FrameResource<UploadBuffers>    Uploads;
+    UploadBuffers*                  Current = nullptr;
     Array<GpuSkinnedVertices>       Skinned;
     SkinnedSlot*                    Slots = nullptr;
     Array<bool>                     Seen;
@@ -258,7 +255,6 @@ public:
     mutable Array<const GPUBuffer*> Reads;
     mutable Array<const GPUBuffer*> Writes;
     uint32_t                        MaxVertexCount = 0;
-    uint32_t                        PreparedFrame = UINT32_MAX;
 };
 
 GpuSkinning::GpuSkinning(RenderScene& Scene, AssetManager& AssetManager, RenderContext& Context, const GpuSkinningDesc& Desc):
@@ -266,9 +262,9 @@ GpuSkinning::GpuSkinning(RenderScene& Scene, AssetManager& AssetManager, RenderC
 {
 }
 GpuSkinning::~GpuSkinning() { MemDelete(Data); }
-void                      GpuSkinning::Prepare(uint32_t Frame) { Data->Prepare(Frame); }
-const GPUBuffer&          GpuSkinning::GetPalette(uint32_t Frame) const { return Data->Palettes[Frame]; }
-const GPUBuffer&          GpuSkinning::GetJobs(uint32_t Frame) const { return Data->JobBuffers[Frame]; }
+void                      GpuSkinning::Prepare(const FrameResources& Resources) { Data->Prepare(Resources); }
+const GPUBuffer&          GpuSkinning::GetPalette() const { return Data->Current->Palette; }
+const GPUBuffer&          GpuSkinning::GetJobs() const { return Data->Current->Jobs; }
 uint32_t                  GpuSkinning::GetJobCount() const { return Data->Jobs.Size(); }
 uint32_t                  GpuSkinning::GetMaxVertexCount() const { return Data->MaxVertexCount; }
 const GpuSkinnedVertices* GpuSkinning::Find(RenderInstanceID Instance) const
@@ -277,5 +273,5 @@ const GpuSkinnedVertices* GpuSkinning::Find(RenderInstanceID Instance) const
     return Vertices && Vertices->Positions.IsValid() ? Vertices : nullptr;
 }
 Span<GpuSkinnedVertices> GpuSkinning::GetSkinnedVertices() const { return { Data->Skinned.GetData(), Data->Skinned.Size() }; }
-Dependencies             GpuSkinning::GetDependencies(uint32_t Frame) const { return Data->GetDependencies(Frame); }
+Dependencies             GpuSkinning::GetDependencies() const { return Data->GetDependencies(); }
 } // namespace hz

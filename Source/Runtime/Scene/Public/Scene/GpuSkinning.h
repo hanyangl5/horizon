@@ -14,8 +14,6 @@ struct GpuSkinningDesc
     uint32_t TexcoordBinding = 2;
     uint32_t JointBinding = 3;
     uint32_t WeightBinding = 4;
-    // Frames in flight, each with its own joint palette and job table.
-    uint32_t FrameCount = 3;
 };
 
 // One skinned instance for the skinning shader, uploaded as-is, so the fields keep the shader's names. Vertices
@@ -50,6 +48,7 @@ struct GpuSkinnedVertices
 };
 
 class GpuSkinningData;
+class FrameResources;
 
 // GPU side of skinning: a ring of per-frame joint palettes holding RenderScene's skinning matrices, and per skinned
 // instance the streams an application skinning pass writes. Instances whose mesh lacks joint or weight streams keep
@@ -63,18 +62,17 @@ public:
     GpuSkinning(const GpuSkinning&) = delete;
     GpuSkinning& operator=(const GpuSkinning&) = delete;
 
-    // Writes the frame's palette and jobs after RenderScene::Update. The caller ensures the GPU no longer reads the frame
-    // slot. Allocates only when skinned instances appear or the palette grows.
-    void                      Prepare(uint32_t Frame);
-    const GPUBuffer&          GetPalette(uint32_t Frame) const;
-    const GPUBuffer&          GetJobs(uint32_t Frame) const;
+    // Writes the palette and jobs after RenderScene::Update.
+    void                      Prepare(const FrameResources& Resources);
+    const GPUBuffer&          GetPalette() const;
+    const GPUBuffer&          GetJobs() const;
     uint32_t                  GetJobCount() const;
     uint32_t                  GetMaxVertexCount() const;
     // Null when the instance renders its mesh streams.
     const GpuSkinnedVertices* Find(RenderInstanceID Instance) const;
     Span<GpuSkinnedVertices>  GetSkinnedVertices() const;
     // The dispatch reads the palette, the jobs and the source streams and writes the skinned streams.
-    Dependencies              GetDependencies(uint32_t Frame) const;
+    Dependencies              GetDependencies() const;
 
 private:
     GpuSkinningData* Data = nullptr;

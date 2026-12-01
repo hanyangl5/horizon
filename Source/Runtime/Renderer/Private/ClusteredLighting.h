@@ -3,7 +3,7 @@
 #include "Shaders/Renderer/Lighting/ClusterGrid.h"
 #include "Scene/RenderScene.h"
 #include "Graphics/FrameGraph.h"
-#include "Graphics/FrameUpload.h"
+#include "Graphics/FrameUploadBuffer.h"
 
 struct FrameData;
 struct LightingFrameData;
@@ -15,7 +15,7 @@ public:
 
     explicit ClusteredLighting(hz::RenderContext& Context);
     static hz::FrameGraphBufferDesc GetTileMaskDesc();
-    bool                            Prepare(LightingFrameData& Frame, hz::FrameUpload& Upload, const hz::GPUBuffer& TileLightBitMasks,
+    bool                            Prepare(LightingFrameData& Frame, hz::FrameUploadBuffer& Upload, const hz::GPUBuffer& TileLightBitMasks,
                                             hz::Span<hz::RenderLight> Lights, hz::Span<uint32_t> Active, const FrameData& Camera);
     void BuildLightTileMasks(hz::CommandList& Commands, const FrameData& Camera, const hz::GPUBuffer& TileLightBitMasks,
                              const hz::GPUBuffer& Lights, const hz::GPUBuffer& ActiveLights, uint32_t ActiveLocalLightCount) const;

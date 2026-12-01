@@ -81,15 +81,12 @@ static hz::CVar GBloomStrength("r.Bloom.Strength", 0.01f, 0.0f, "Bloom contribut
 static hz::CVar GAdaptationSpeed("r.Exposure.AdaptationSpeed", 9.0f, 0.0f,
                                  "Brightening-scene adaptation in EV/s; darkening uses one third of this speed.");
 
-PostEffects::PostEffects(hz::RenderContext& Context, uint32_t FrameCount): Context(Context)
+PostEffects::PostEffects(hz::RenderContext& Context, const hz::FrameResources& Resources): Context(Context), Resources(Resources)
 {
     ExposureScaleBuffer = Context.CreateBuffer({ .Size = sizeof(float), .ElementCount = 1, .StructStride = sizeof(float),
                                                  .Name = "Renderer.HDR.ExposureScale", .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                                  .StartState = RESOURCE_STATE_UNORDERED_ACCESS, .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
-    ExposureReadback = Context.CreateBuffer({ .Size = FrameCount * sizeof(float), .Name = "Renderer.HDR.ExposureReadback",
-                                              .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU, .StartState = RESOURCE_STATE_COPY_DEST,
-                                              .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-    ASSERT(ExposureScaleBuffer.IsValid() && ExposureReadback.IsValid());
+    ASSERT(ExposureScaleBuffer.IsValid());
     Sampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
     LuminanceHistogramPipeline = Context.CreateComputePipeline({
@@ -113,7 +110,7 @@ PostEffects::PostEffects(hz::RenderContext& Context, uint32_t FrameCount): Conte
            BloomUpsamplePipeline.IsValid());
 }
 
-float PostEffects::GetPreExposure(uint32_t FrameIndex, hz::Span<hz::SubmitHandle> Submissions, bool HistoryValid) const
+float PostEffects::GetPreExposure(bool HistoryValid) const
 {
     if (Settings.ToneMapping == ToneMappingMode::None)
     {
@@ -122,16 +119,11 @@ float PostEffects::GetPreExposure(uint32_t FrameIndex, hz::Span<hz::SubmitHandle
     }
     if (HistoryValid)
     {
-        // Slots follow the renderer's submission ring. Only read GPU writes whose fence has completed.
-        for (uint32_t Age = 1; Age <= ValidReadbacks; ++Age)
+        const Readback* Latest = Resources.GetLastCompleted(ExposureReadback);
+        if (Latest && Latest->Generation == HistoryGeneration && Latest->Buffer.IsValid())
         {
-            const uint32_t Slot = (FrameIndex + Submissions.Count - Age) % Submissions.Count;
-            const hz::SubmitHandle Submission = Submissions.Data[Slot];
-            if (Submission.IsValid() && Context.IsComplete(Submission))
-            {
-                const float Exposure = static_cast<const float*>(ExposureReadback.Get()->pCpuMappedAddress)[Slot];
-                return isfinite(Exposure) && Exposure > 0.0f ? Exposure : 1.0f;
-            }
+            const float Exposure = *static_cast<const float*>(Latest->Buffer.Get()->pCpuMappedAddress);
+            return isfinite(Exposure) && Exposure > 0.0f ? Exposure : 1.0f;
         }
     }
     return 1.0f;
@@ -242,15 +234,21 @@ void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, c
     Commands.SetPipeline(AdaptationPipeline);
     Commands.SetRootConstants(Constants);
     Commands.Dispatch(1, 1, 1, Dependencies.Get());
-    Commands.CopyBuffer(ExposureReadback, Targets.FrameIndex * sizeof(float), ExposureScaleBuffer, 0, sizeof(float));
+    Readback& Current = Resources.Get(ExposureReadback);
+    if (!Current.Buffer.IsValid())
+    {
+        Current.Buffer = Context.CreateBuffer({ .Size = sizeof(float),
+                                                .Name = "Renderer.HDR.ExposureReadback",
+                                                .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
+                                                .StartState = RESOURCE_STATE_COPY_DEST,
+                                                .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+    }
     if (!Targets.AdaptedValid)
     {
-        ValidReadbacks = 0;
+        ++HistoryGeneration;
     }
-    if (ValidReadbacks < ExposureReadback.GetSize() / sizeof(float))
-    {
-        ++ValidReadbacks;
-    }
+    Current.Generation = HistoryGeneration;
+    Commands.CopyBuffer(Current.Buffer, 0, ExposureScaleBuffer, 0, sizeof(float));
 }
 
 void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
