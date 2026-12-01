@@ -63,18 +63,18 @@ void ScreenSpaceDenoise::DenoiseShadowAO(hz::CommandList& Commands, hz::BufferSr
     const hz::GPUTexture& PreviousHistory = *Targets.PreviousHistory;
     const hz::GPUTexture& PreviousFrameDepth = *Targets.PreviousFrameDepth;
     SSDConstants          Denoise = {
-        .FrameDataSrv = Commands.Read(Frame),
-        .InputSrv = Commands.Read(Result),
-        .HistorySrv = Commands.Read(PreviousHistory),
-        .DepthSrv = Commands.Read(GBuffer.Depth),
-        .PreviousDepthSrv = Commands.Read(PreviousFrameDepth),
-        .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
-        .OutputUav = Commands.Write(History),
-        .HistoryValid = Targets.HistoryValid && UseHistory,
-        .TemporalAlpha = Settings.TemporalAlpha,
-        .DepthThreshold = Settings.TemporalDepthThreshold,
-        .PlaneSigma = Settings.AtrousPlaneSigma,
-        .MotionSrv = Commands.Read(GBuffer.Motion),
+                 .FrameDataSrv = Commands.Read(Frame),
+                 .InputSrv = Commands.Read(Result),
+                 .HistorySrv = Commands.Read(PreviousHistory),
+                 .DepthSrv = Commands.Read(GBuffer.Depth),
+                 .PreviousDepthSrv = Commands.Read(PreviousFrameDepth),
+                 .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
+                 .OutputUav = Commands.Write(History),
+                 .HistoryValid = Targets.HistoryValid && UseHistory,
+                 .TemporalAlpha = Settings.TemporalAlpha,
+                 .DepthThreshold = Settings.TemporalDepthThreshold,
+                 .PlaneSigma = Settings.AtrousPlaneSigma,
+                 .MotionSrv = Commands.Read(GBuffer.Motion),
     };
     Commands.SetPipeline(ShadowAOTemporalPipeline);
     Commands.SetRootConstants(Denoise);
@@ -107,18 +107,18 @@ void ScreenSpaceDenoise::DenoiseReflections(hz::CommandList& Commands, hz::Buffe
     const hz::GPUTexture& ReflectionHistory = *Targets.ReflectionHistory;
     const hz::GPUTexture& PreviousReflectionHistory = *Targets.PreviousReflectionHistory;
     SSDConstants          Denoise = {
-        .FrameDataSrv = Commands.Read(Frame),
-        .InputSrv = Commands.Read(Reflection),
-        .HistorySrv = Commands.Read(PreviousReflectionHistory),
-        .DepthSrv = Commands.Read(GBuffer.Depth),
-        .PreviousDepthSrv = Commands.Read(PreviousFrameDepth),
-        .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
-        .OutputUav = Commands.Write(ReflectionHistory),
-        .HistoryValid = Targets.ReflectionHistoryValid && Targets.HistoryValid && UseHistory,
-        .TemporalAlpha = Settings.ReflectionTemporalAlpha,
-        .DepthThreshold = Settings.TemporalDepthThreshold,
-        .PlaneSigma = Settings.AtrousPlaneSigma,
-        .MotionSrv = Commands.Read(GBuffer.Motion),
+                 .FrameDataSrv = Commands.Read(Frame),
+                 .InputSrv = Commands.Read(Reflection),
+                 .HistorySrv = Commands.Read(PreviousReflectionHistory),
+                 .DepthSrv = Commands.Read(GBuffer.Depth),
+                 .PreviousDepthSrv = Commands.Read(PreviousFrameDepth),
+                 .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
+                 .OutputUav = Commands.Write(ReflectionHistory),
+                 .HistoryValid = Targets.ReflectionHistoryValid && Targets.HistoryValid && UseHistory,
+                 .TemporalAlpha = Settings.ReflectionTemporalAlpha,
+                 .DepthThreshold = Settings.TemporalDepthThreshold,
+                 .PlaneSigma = Settings.AtrousPlaneSigma,
+                 .MotionSrv = Commands.Read(GBuffer.Motion),
     };
     Commands.SetPipeline(ReflectionTemporalPipeline);
     Commands.SetRootConstants(Denoise);

@@ -433,15 +433,14 @@ void LightingPass::execute(hz::CommandList& commands, const hz::GPUTexture& back
     commands.BeginGpuTimestamp("Lighting");
     const hz::GPUTexture* sampledTextures[] = { &albedo, &normal, &Depth };
     commands.Read(sampledTextures);
-    commands.BeginRendering(
-        {
-            .colorAttachments = { {
-                .pTexture = &backbuffer,
-                .loadAction = LOAD_ACTION_CLEAR,
-                .storeAction = STORE_ACTION_STORE,
-                .ClearValue = Clear,
-            } },
-        });
+    commands.BeginRendering({
+        .colorAttachments = { {
+            .pTexture = &backbuffer,
+            .loadAction = LOAD_ACTION_CLEAR,
+            .storeAction = STORE_ACTION_STORE,
+            .ClearValue = Clear,
+        } },
+    });
     commands.SetViewport(0.0f, 0.0f, (float)Width, (float)Height);
     commands.SetScissor(0, 0, Width, Height);
     commands.SetPipeline(pipeline);

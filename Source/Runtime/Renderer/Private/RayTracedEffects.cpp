@@ -71,9 +71,9 @@ RayTracedEffects::~RayTracedEffects() = default;
 
 void RayTracedEffects::MarkDirty() { MarkedDirty = true; }
 
-void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer,
-                               const hz::SceneView& View, const hz::GpuDrawList& Draws, const LightingResources& Lighting,
-                               const RayTracedEffectsTargets& Targets, bool HybridEnabled, bool UpdateScene)
+void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
+                               const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
+                               bool HybridEnabled, bool UpdateScene)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("RayTracedEffects::execute");
     if (!Supported)
@@ -111,29 +111,29 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     }
     const hz::GpuSceneBuffers& Buffers = View.GpuScene.GetBuffers();
     RTConstants                Constants = {
-        .FrameDataSrv = Commands.Read(Frame),
-        .LightingFrameSrv = Commands.Read(Lighting.LightingFrame),
-        .DrawsSrv = Commands.Read(Draws.GetDrawData()),
-        .MaterialsSrv = Commands.Read(Buffers.materials),
-        .TexturesSrv = Commands.Read(Buffers.textures),
-        .MaterialSampler = MaterialSampler.GetIndex(),
-        .TlasSrv = Commands.Read(RayScene.GetSceneTLAS()),
-        .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
-        .DepthSrv = Commands.Read(GBuffer.Depth),
-        .OutputUav = Commands.Write(Result),
-        .BlueNoiseSrv = Commands.Read(BlueNoise),
-        .EnvironmentSrv = UINT32_MAX,
-        .IrradianceSrv = UINT32_MAX,
-        .BrdfLutSrv = UINT32_MAX,
-        .EnvironmentSampler = UINT32_MAX,
-        .ShadowsEnabled = Current.Shadows,
-        .AoEnabled = Current.AO,
-        .AoSamples = TF_MAX(Settings.AOSamples, 1u),
-        .FrameNumber = FrameIndex++,
-        .AlphaTestMethod = Settings.ShadowAlphaTestMethod,
-        .RetraceMaxDepth = Settings.RetraceMaxDepth,
-        .AoRadius = Current.AORadius,
-        .ShadowRadius = Lighting.ShadowConeRadius,
+                       .FrameDataSrv = Commands.Read(Frame),
+                       .LightingFrameSrv = Commands.Read(Lighting.LightingFrame),
+                       .DrawsSrv = Commands.Read(Draws.GetDrawData()),
+                       .MaterialsSrv = Commands.Read(Buffers.materials),
+                       .TexturesSrv = Commands.Read(Buffers.textures),
+                       .MaterialSampler = MaterialSampler.GetIndex(),
+                       .TlasSrv = Commands.Read(RayScene.GetSceneTLAS()),
+                       .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
+                       .DepthSrv = Commands.Read(GBuffer.Depth),
+                       .OutputUav = Commands.Write(Result),
+                       .BlueNoiseSrv = Commands.Read(BlueNoise),
+                       .EnvironmentSrv = UINT32_MAX,
+                       .IrradianceSrv = UINT32_MAX,
+                       .BrdfLutSrv = UINT32_MAX,
+                       .EnvironmentSampler = UINT32_MAX,
+                       .ShadowsEnabled = Current.Shadows,
+                       .AoEnabled = Current.AO,
+                       .AoSamples = TF_MAX(Settings.AOSamples, 1u),
+                       .FrameNumber = FrameIndex++,
+                       .AlphaTestMethod = Settings.ShadowAlphaTestMethod,
+                       .RetraceMaxDepth = Settings.RetraceMaxDepth,
+                       .AoRadius = Current.AORadius,
+                       .ShadowRadius = Lighting.ShadowConeRadius,
     };
     Commands.BeginGpuTimestamp("RT Shadow AO");
     Commands.SetPipeline(ShadowPipeline);

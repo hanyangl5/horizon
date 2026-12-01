@@ -25,7 +25,8 @@ void SkinningPass::Execute(hz::CommandList& Commands, const hz::GpuSkinning& Ski
     {
         return;
     }
-    const SkinningConstants Constants = { .JobsSrv = Commands.Read(Skinning.GetJobs()), .PaletteSrv = Commands.Read(Skinning.GetPalette()) };
+    const SkinningConstants Constants = { .JobsSrv = Commands.Read(Skinning.GetJobs()),
+                                          .PaletteSrv = Commands.Read(Skinning.GetPalette()) };
     Commands.BeginGpuTimestamp("Skinning");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Constants);

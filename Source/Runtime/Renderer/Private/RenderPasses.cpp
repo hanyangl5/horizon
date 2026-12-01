@@ -450,8 +450,8 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                                                         .Output = *hz::GetFrameGraphTexture(Pass, T.HybridReflection),
                                                                         .EnvironmentIntensity = Frame.EnvironmentIntensity,
                                                                         .FrameNumber = Frame.FrameNumber };
-                                    static_cast<RayTracedEffects*>(UserData)->ExecuteHybrid(Pass.Commands, GBuffer, Frame.View,
-                                                                                            Frame.Draws, Light, View);
+                                    static_cast<RayTracedEffects*>(UserData)->ExecuteHybrid(Pass.Commands, GBuffer, Frame.View, Frame.Draws,
+                                                                                            Light, View);
                                 },
                                 .UserData = &State.RayTracing,
                                 .Buffers = ReadSkinned },
