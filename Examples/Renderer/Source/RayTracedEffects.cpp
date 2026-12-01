@@ -123,31 +123,32 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     Commands.EndGpuTimestamp();
     const hz::GPUAccelerationStructure& TLAS = RayScene->GetSceneTLAS();
     const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
-    const auto GetTextureSrv = [](const hz::GPUTexture* Texture) { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
-    RTConstants                         Constants = {
-                                .FrameDataSrv = Frame.Index,
-                                .LightingFrameSrv = Lighting.LightingFrame.Index,
-                                .DrawsSrv = DrawData.GetSrvIndex(),
-                                .MaterialsSrv = View.GpuScene.GetBuffers().materials.GetSrvIndex(),
-                                .TexturesSrv = View.GpuScene.GetBuffers().textures.GetSrvIndex(),
-                                .MaterialSampler = MaterialSampler.GetIndex(),
-                                .TlasSrv = TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
-                                .NormalSrv = GBuffer.NormalMaterial->GetSrvIndex(),
-                                .DepthSrv = GBuffer.Depth->GetSrvIndex(),
-                                .OutputUav = Result.GetUavIndex(),
-                                .BlueNoiseSrv = BlueNoise.GetSrvIndex(),
-                                .EnvironmentSrv = GetTextureSrv(Lighting.Environment),
-                                .IrradianceSrv = GetTextureSrv(Lighting.Irradiance),
-                                .BrdfLutSrv = GetTextureSrv(Lighting.BRDFLut),
-                                .EnvironmentSampler = Lighting.EnvironmentSampler ? Lighting.EnvironmentSampler->GetIndex() : UINT32_MAX,
-                                .ShadowsEnabled = Current.Shadows,
-                                .AoEnabled = Current.AO,
-                                .AoSamples = TF_MAX(Settings.AOSamples, 1u),
-                                .FrameNumber = FrameIndex++,
-                                .AlphaTestMethod = Settings.ShadowAlphaTestMethod,
-                                .RetraceMaxDepth = Settings.RetraceMaxDepth,
-                                .AoRadius = Current.AORadius,
-                                .ShadowRadius = Lighting.ShadowConeRadius,
+    const auto                          GetTextureSrv = [](const hz::GPUTexture* Texture)
+    { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
+    RTConstants Constants = {
+        .FrameDataSrv = Frame.Index,
+        .LightingFrameSrv = Lighting.LightingFrame.Index,
+        .DrawsSrv = DrawData.GetSrvIndex(),
+        .MaterialsSrv = View.GpuScene.GetBuffers().materials.GetSrvIndex(),
+        .TexturesSrv = View.GpuScene.GetBuffers().textures.GetSrvIndex(),
+        .MaterialSampler = MaterialSampler.GetIndex(),
+        .TlasSrv = TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
+        .NormalSrv = GBuffer.NormalMaterial->GetSrvIndex(),
+        .DepthSrv = GBuffer.Depth->GetSrvIndex(),
+        .OutputUav = Result.GetUavIndex(),
+        .BlueNoiseSrv = BlueNoise.GetSrvIndex(),
+        .EnvironmentSrv = GetTextureSrv(Lighting.Environment),
+        .IrradianceSrv = GetTextureSrv(Lighting.Irradiance),
+        .BrdfLutSrv = GetTextureSrv(Lighting.BRDFLut),
+        .EnvironmentSampler = Lighting.EnvironmentSampler ? Lighting.EnvironmentSampler->GetIndex() : UINT32_MAX,
+        .ShadowsEnabled = Current.Shadows,
+        .AoEnabled = Current.AO,
+        .AoSamples = TF_MAX(Settings.AOSamples, 1u),
+        .FrameNumber = FrameIndex++,
+        .AlphaTestMethod = Settings.ShadowAlphaTestMethod,
+        .RetraceMaxDepth = Settings.RetraceMaxDepth,
+        .AoRadius = Current.AORadius,
+        .ShadowRadius = Lighting.ShadowConeRadius,
     };
     const hz::Dependencies SceneDependencies = Draws.GetDependencies(*Frame.Buffer, View);
     Commands.BeginGpuTimestamp("RT Shadow AO");
