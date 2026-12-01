@@ -37,7 +37,8 @@ hz::CVar        GRTAO("r.RayTracing.AO", true, "Ray-traced AO takes precedence o
 hz::CVar        GRTReflections("r.RayTracing.Reflections", false, "Ray-traced reflections.");
 static hz::CVar GRTAORadius("r.RayTracing.AO.Radius", 2.0f, 0.0001f, "Maximum occlusion ray distance in meters.");
 
-RayTracedEffects::RayTracedEffects(hz::RenderContext& Context, RayTracingScene& Scene, const hz::GPUTexture& Noise): Context(Context), RayScene(Scene), BlueNoise(Noise), Supported(Context.SupportsRayTracing())
+RayTracedEffects::RayTracedEffects(hz::RenderContext& Context, RayTracingScene& Scene, const hz::GPUTexture& Noise):
+    Context(Context), RayScene(Scene), BlueNoise(Noise), Supported(Context.SupportsRayTracing())
 {
     GHybridReflections.SetAvailable(Supported);
     GRTShadows.SetAvailable(Supported);

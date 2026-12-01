@@ -256,12 +256,12 @@ void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, c
 void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
                           const PostEffectsTargets& Targets, bool WindowEncoding)
 {
-    const uint32_t     Width = RenderTarget.GetWidth();
-    const uint32_t     Height = RenderTarget.GetHeight();
+    const uint32_t          Width = RenderTarget.GetWidth();
+    const uint32_t          Height = RenderTarget.GetHeight();
     const hz::Format        OutputFormat = RenderTarget.GetFormat();
     const hz::OutputMode    OutputMode = WindowEncoding ? Context.GetOutputMode() : hz::OUTPUT_MODE_SDR;
     const bool              SrgbTarget = OutputFormat == hz::Format::R8G8B8A8_SRGB || OutputFormat == hz::Format::B8G8R8A8_SRGB;
-    hz::DependencyList Dependencies;
+    hz::DependencyList      Dependencies;
     const hz::GPUTexture*   Bloom = GBloom.GetBool() ? Targets.BloomUp[0] : nullptr;
     const PostToneConstants Constants = {
         .SceneColorIndex = Dependencies.Sample(&SceneColor),

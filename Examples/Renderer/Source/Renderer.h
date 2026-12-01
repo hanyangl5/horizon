@@ -330,12 +330,14 @@ public:
     void Draw() override
     {
         const hz::RenderView View = { .Camera = Scene->FindCamera(CameraEntity) };
-        hz::RenderOverlay Overlay{};
+        hz::RenderOverlay    Overlay{};
 #if defined(HORIZON_EDITOR_MODE)
         Overlay = Inspector->GetOverlay();
 #endif
         if (!hz::RenderSceneView(*Passes, View, PendingDeltaSeconds, Overlay))
+        {
             LOGF(Error, "Failed to render the scene view");
+        }
         PendingDeltaSeconds = 0;
     }
 
