@@ -145,7 +145,7 @@ class HybridDispatch
 public:
     HybridDispatch(hz::CommandList& Cmd, hz::BufferSrv Frame, uint32_t Sampler): Cmd(Cmd)
     {
-        Bind.Frame = Resources.Read(Frame);
+        Bind.Frame = Cmd.Read(Frame);
         for (uint32_t& Index : Bind.Samplers)
         {
             Index = Sampler;
@@ -155,27 +155,24 @@ public:
     {
         Cmd.SetPipeline(Pipeline);
         Cmd.SetRootConstants(Bind);
-        Cmd.Dispatch(X, Y, 1, Resources.Get());
+        Cmd.Dispatch(X, Y, 1);
     }
-    void Indirect(const hz::GPUPipeline& Pipeline, const hz::GPUBuffer& Args, uint32_t Offset, const hz::Dependencies* Shared = nullptr)
+    void Indirect(const hz::GPUPipeline& Pipeline, const hz::GPUBuffer& Args, uint32_t Offset)
     {
-        hz::Dependencies Deps = Resources.Get();
-        Deps.pShared = Shared;
         Cmd.SetPipeline(Pipeline);
         Cmd.SetRootConstants(Bind);
-        Cmd.DispatchIndirect(Args, Offset, Deps);
+        Cmd.DispatchIndirect(Args, Offset);
     }
-    void               Sample(uint32_t Slot, const hz::GPUTexture* T) { Bind.Srv[Slot] = Resources.Sample(T); }
-    void               Store(uint32_t Slot, const hz::GPUTexture& T) { Bind.Uav[Slot] = Resources.Store(&T); }
-    void               Store(uint32_t Slot, const hz::GPUBuffer& B) { Bind.Uav[Slot] = Resources.Write(B); }
+    void               Sample(uint32_t Slot, const hz::GPUTexture* T) { Bind.Srv[Slot] = Cmd.Read(T); }
+    void               Store(uint32_t Slot, const hz::GPUTexture& T) { Bind.Uav[Slot] = Cmd.Write(T); }
+    void               Store(uint32_t Slot, const hz::GPUBuffer& B) { Bind.Uav[Slot] = Cmd.Write(B); }
     hz::CommandList&   Cmd;
     HybridBindings     Bind;
-    hz::DependencyList Resources;
 };
 
 void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView& View, const DeferredGBuffer& G,
-                                const LightingResources& Light, hz::BufferSrv Draws, const hz::GPUBuffer& Materials, uint32_t Tlas,
-                                const hz::Dependencies& Scene, bool Reset)
+                                const LightingResources& Light, const hz::GPUBuffer& Draws, const hz::GPUBuffer& Materials, uint32_t Tlas,
+                                bool Reset)
 {
     Reset |= LastFrame == UINT32_MAX || LastFrame + 1 != View.FrameNumber;
     LastFrame = View.FrameNumber;
@@ -276,9 +273,9 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
     }
     {
         HybridDispatch P(Cmd, Frame, Sampler);
-        P.Bind.Srv[0] = P.Resources.Read(Sobol);
-        P.Bind.Srv[1] = P.Resources.Read(Scrambling);
-        P.Bind.Srv[2] = P.Resources.Read(Ranking);
+        P.Bind.Srv[0] = Cmd.Read(Sobol);
+        P.Bind.Srv[1] = Cmd.Read(Scrambling);
+        P.Bind.Srv[2] = Cmd.Read(Ranking);
         P.Store(0, Noise);
         P.Run(BlueNoise, 16, 16);
     }
@@ -288,7 +285,7 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Bind.Srv[1] = P.Bind.Srv[0];
         P.Sample(2, Light.Environment);
         P.Sample(3, G.Motion);
-        P.Bind.Srv[22] = P.Resources.Read(Light.LightingFrame);
+        P.Bind.Srv[22] = Cmd.Read(Light.LightingFrame);
         P.Sample(6, &Variance[Prev]);
         P.Sample(7, &Hits[Prev]);
         P.Sample(8, G.Depth);
@@ -331,11 +328,11 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Sample(11, &Noise);
         P.Sample(12, G.BaseColorMetallic);
         P.Sample(15, Light.ShadowMap);
-        P.Bind.Srv[20] = Materials.IsValid() ? Materials.GetSrvIndex() : UINT32_MAX;
-        P.Bind.Srv[21] = Draws.Index;
-        P.Bind.Srv[22] = P.Resources.Read(Light.LightingFrame);
-        P.Resources.Read(Light.LocalLights);
-        P.Resources.Read(Light.ActiveLocalLights);
+        P.Bind.Srv[20] = Cmd.Read(Materials);
+        P.Bind.Srv[21] = Cmd.Read(Draws);
+        P.Bind.Srv[22] = Cmd.Read(Light.LightingFrame);
+        Cmd.Read(Light.LocalLights);
+        Cmd.Read(Light.ActiveLocalLights);
         P.Bind.Samplers[1] = Wrap.GetIndex();
         P.Bind.Samplers[5] = Light.ShadowComparisonSampler->GetIndex();
         P.Bind.Samplers[6] = Wrap.GetIndex();
@@ -350,7 +347,7 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Indirect(Stage == 0   ? IntersectSW
                    : Stage == 1 ? IntersectHW
                                 : Shade,
-                   Arguments, Stage == 0 ? INDIRECT_ARGS_SW_OFFSET : INDIRECT_ARGS_HW_OFFSET, &Scene);
+                   Arguments, Stage == 0 ? INDIRECT_ARGS_SW_OFFSET : INDIRECT_ARGS_HW_OFFSET);
     }
     {
         HybridDispatch P(Cmd, Frame, Sampler);
@@ -407,9 +404,8 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Sample(4, G.Depth);
         P.Sample(5, &DebugImage);
         P.Sample(6, G.BaseColorMetallic);
-        Cmd.BeginRendering(
-            { .colorAttachments = { { .pTexture = &View.Output, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-            P.Resources.Get());
+        Cmd.BeginRendering({ .colorAttachments = {
+                                 { .pTexture = &View.Output, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
         Cmd.SetViewport(0, 0, (float)W, (float)H);
         Cmd.SetScissor(0, 0, W, H);
         Cmd.SetPipeline(Apply);

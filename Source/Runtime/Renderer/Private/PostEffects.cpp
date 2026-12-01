@@ -151,13 +151,13 @@ void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& Scene
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("PostEffects::execute");
     ASSERT(SceneColor.IsValid() && RenderTarget.IsValid() && Targets.Adapted && Targets.PreviousAdapted);
     Commands.BeginGpuTimestamp("HDR");
-    hz::DependencyList                HistogramDependencies;
-    const LuminanceHistogramConstants HistogramConstants = { .SceneColorSrv = HistogramDependencies.Sample(&SceneColor),
-                                                             .HistogramUav = HistogramDependencies.Store(Targets.Histogram),
+
+    const LuminanceHistogramConstants HistogramConstants = { .SceneColorSrv = Commands.Read(SceneColor),
+                                                             .HistogramUav = Commands.Write(Targets.Histogram),
                                                              .InversePreExposure = Targets.InversePreExposure };
     Commands.SetPipeline(LuminanceHistogramPipeline);
     Commands.SetRootConstants(HistogramConstants);
-    Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1, HistogramDependencies.Get());
+    Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1);
     RunAdaptation(Commands, DeltaSeconds, Targets);
     RunBloom(Commands, SceneColor, Targets);
     ToneMap(Commands, SceneColor, RenderTarget, Targets, WindowEncoding);
@@ -179,27 +179,27 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
     Commands.BeginGpuTimestamp("Bloom");
     Commands.SetPipeline(BloomDownsamplePipeline);
     PostBloomDownsampleConstants Downsample = {
-        .InputSrv = SceneColor.GetSrvIndex(),
-        .OutputUav = BloomDown[0]->GetUavIndex(),
+        .InputSrv = Commands.Read(SceneColor),
+        .OutputUav = Commands.Write(BloomDown[0]),
         .LinearSampler = Sampler.GetIndex(),
-        .AdaptedLuminanceSrv = Adapted.GetSrvIndex(),
+        .AdaptedLuminanceSrv = Commands.Read(Adapted),
         .Threshold = 1,
         .AutoExposure = Settings.ToneMapping != ToneMappingMode::None ? 1u : 0u,
         .Exposure = GExposure.GetFloat() * Targets.InversePreExposure,
     };
     Commands.SetRootConstants(Downsample);
-    Commands.Dispatch((BloomWidth + 15) / 16, (BloomHeight + 15) / 16, 1,
-                      { .sampledTextures = { &SceneColor, &Adapted }, .storageTextures = { BloomDown[0] } });
+
+    Commands.Dispatch((BloomWidth + 15) / 16, (BloomHeight + 15) / 16, 1);
     // Only the scene downsample is thresholded; the mip levels already carry bright values.
     Downsample.Threshold = 0;
     for (uint32_t Level = 1; Level < BloomLevels; ++Level)
     {
-        Downsample.InputSrv = BloomDown[Level - 1]->GetSrvIndex();
-        Downsample.OutputUav = BloomDown[Level]->GetUavIndex();
+        Downsample.InputSrv = Commands.Read(BloomDown[Level - 1]);
+        Downsample.OutputUav = Commands.Write(BloomDown[Level]);
         Commands.SetRootConstants(Downsample);
         const uint32_t Size = BloomLevelSize(BloomWidth, Level);
-        Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1,
-                          { .sampledTextures = { BloomDown[Level - 1] }, .storageTextures = { BloomDown[Level] } });
+
+        Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1);
     }
     // up[level] = down[level] + tent(up[level + 1]); the smallest downsample seeds the accumulation.
     Commands.SetPipeline(BloomUpsamplePipeline);
@@ -207,14 +207,14 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
     for (uint32_t Level = BloomLevels - 1; Level > 0;)
     {
         --Level;
-        const PostBloomUpsampleConstants Upsample = { .DownSrv = BloomDown[Level]->GetSrvIndex(),
-                                                      .InputSrv = Input->GetSrvIndex(),
-                                                      .OutputUav = BloomUp[Level]->GetUavIndex(),
+        const PostBloomUpsampleConstants Upsample = { .DownSrv = Commands.Read(BloomDown[Level]),
+                                                      .InputSrv = Commands.Read(Input),
+                                                      .OutputUav = Commands.Write(BloomUp[Level]),
                                                       .LinearSampler = Sampler.GetIndex() };
         Commands.SetRootConstants(Upsample);
         const uint32_t Size = BloomLevelSize(BloomWidth, Level);
-        Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1,
-                          { .sampledTextures = { BloomDown[Level], Input }, .storageTextures = { BloomUp[Level] } });
+
+        Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1);
         Input = BloomUp[Level];
     }
     Commands.EndGpuTimestamp();
@@ -222,18 +222,17 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
 
 void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, const PostEffectsTargets& Targets)
 {
-    hz::DependencyList           Dependencies;
     const PostLuminanceConstants Constants = {
-        .HistogramSrv = Dependencies.Sample(Targets.Histogram),
-        .OutputUav = Dependencies.Store(Targets.Adapted),
-        .PreviousLuminanceSrv = Dependencies.Sample(Targets.AdaptedValid ? Targets.PreviousAdapted : nullptr),
+        .HistogramSrv = Commands.Read(Targets.Histogram),
+        .OutputUav = Commands.Write(Targets.Adapted),
+        .PreviousLuminanceSrv = Commands.Read(Targets.AdaptedValid ? Targets.PreviousAdapted : nullptr),
         .DeltaSeconds = fmaxf(DeltaSeconds, 0.0f) * (GAdaptationSpeed.GetFloat() / 3.0f),
-        .ExposureScaleUav = Dependencies.Write(ExposureScaleBuffer),
+        .ExposureScaleUav = Commands.Write(ExposureScaleBuffer),
         .ExposureCompensation = GExposure.GetFloat(),
     };
     Commands.SetPipeline(AdaptationPipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch(1, 1, 1, Dependencies.Get());
+    Commands.Dispatch(1, 1, 1);
     Readback& Current = Resources.Get(ExposureReadback);
     if (!Current.Buffer.IsValid())
     {
@@ -259,12 +258,12 @@ void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& Scene
     const hz::Format        OutputFormat = RenderTarget.GetFormat();
     const hz::OutputMode    OutputMode = WindowEncoding ? Context.GetOutputMode() : hz::OUTPUT_MODE_SDR;
     const bool              SrgbTarget = OutputFormat == hz::Format::R8G8B8A8_SRGB || OutputFormat == hz::Format::B8G8R8A8_SRGB;
-    hz::DependencyList      Dependencies;
+
     const hz::GPUTexture*   Bloom = GBloom.GetBool() ? Targets.BloomUp[0] : nullptr;
     const PostToneConstants Constants = {
-        .SceneColorSrv = Dependencies.Sample(&SceneColor),
-        .AdaptedLuminanceSrv = Dependencies.Sample(Targets.Adapted),
-        .BloomSrv = Dependencies.Sample(Bloom),
+        .SceneColorSrv = Commands.Read(SceneColor),
+        .AdaptedLuminanceSrv = Commands.Read(Targets.Adapted),
+        .BloomSrv = Commands.Read(Bloom),
         .LinearSampler = Sampler.GetIndex(),
         .ToneMapping = (uint32_t)Settings.ToneMapping,
         .Exposure = GExposure.GetFloat() * Targets.InversePreExposure,
@@ -284,8 +283,7 @@ void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& Scene
         .PeakNits = Context.IsHDREnabled() ? Context.GetHDRMetadata().maxContentLightLevel : 100.0f,
     };
     Commands.BeginRendering(
-        { .colorAttachments = { { .pTexture = &RenderTarget, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-        Dependencies.Get());
+        { .colorAttachments = { { .pTexture = &RenderTarget, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
     Commands.SetViewport(0, 0, (float)Width, (float)Height);
     Commands.SetScissor(0, 0, Width, Height);
     Commands.SetPipeline(ToneMapPipeline);

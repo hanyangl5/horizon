@@ -19,6 +19,7 @@ namespace hz
 constexpr uint32_t MAX_SHADER_STAGES = 6;
 constexpr uint32_t MAX_RENDER_TARGETS = MAX_RENDER_TARGET_ATTACHMENTS;
 
+struct FrameGraph;
 class CommandList;
 class RenderContext;
 class GPUBuffer;
@@ -317,143 +318,6 @@ private:
     friend class RenderContext;
 };
 
-struct Dependencies
-{
-    Span<const GPUTexture*> sampledTextures = {};
-    Span<const GPUTexture*> storageTextures = {};
-    Span<const GPUBuffer*>  buffers = {};
-    Span<const GPUBuffer*>  storageBuffers = {};
-    Span<const GPUBuffer*>  indirectBuffers = {};
-
-    const Dependencies* pShared = nullptr;
-};
-
-// Collects the resources a command touches while handing out their descriptor indices, so binding a
-// resource and declaring its Barrier cannot drift apart. Fixed Capacity, no allocation.
-class DependencyList
-{
-public:
-    // Optional inputs return UINT32_MAX and are not recorded, so call sites need no branch.
-    uint32_t Sample(const GPUTexture* Texture)
-    {
-        if (!Texture || !Texture->IsValid())
-        {
-            return UINT32_MAX;
-        }
-        if (SampledCount < TextureCapacity)
-        {
-            SampledTextures[SampledCount++] = Texture;
-        }
-        else
-        {
-            ASSERT(false);
-        }
-        return Texture->GetSrvIndex();
-    }
-    uint32_t Store(const GPUTexture* Texture)
-    {
-        if (!Texture || !Texture->IsValid())
-        {
-            return UINT32_MAX;
-        }
-        if (StorageCount < TextureCapacity)
-        {
-            StorageTextures[StorageCount++] = Texture;
-        }
-        else
-        {
-            ASSERT(false);
-        }
-        return Texture->GetUavIndex();
-    }
-    uint32_t Read(BufferSrv View)
-    {
-        if (!View.IsValid())
-        {
-            return UINT32_MAX;
-        }
-        for (uint32_t I = 0; I < BufferCount; ++I)
-        {
-            if (Buffers[I] == View.Buffer)
-            {
-                return View.Index;
-            }
-        }
-        Read(*View.Buffer);
-        return View.Index;
-    }
-    uint32_t Read(const GPUBuffer* Buffer) { return Buffer ? Read(*Buffer) : UINT32_MAX; }
-    uint32_t Read(const GPUBuffer& Buffer)
-    {
-        if (!Buffer.IsValid())
-        {
-            return UINT32_MAX;
-        }
-        if (BufferCount < BufferCapacity)
-        {
-            Buffers[BufferCount++] = &Buffer;
-        }
-        else
-        {
-            ASSERT(false);
-        }
-        return Buffer.GetSrvIndex();
-    }
-    uint32_t Write(const GPUBuffer& Buffer)
-    {
-        if (!Buffer.IsValid())
-        {
-            return UINT32_MAX;
-        }
-        if (StorageBufferCount < BufferCapacity)
-        {
-            StorageBuffers[StorageBufferCount++] = &Buffer;
-        }
-        else
-        {
-            ASSERT(false);
-        }
-        return Buffer.GetUavIndex();
-    }
-    void Indirect(const GPUBuffer& Buffer)
-    {
-        if (!Buffer.IsValid())
-        {
-            return;
-        }
-        if (IndirectCount < BufferCapacity)
-        {
-            IndirectBuffers[IndirectCount++] = &Buffer;
-        }
-        else
-        {
-            ASSERT(false);
-        }
-    }
-    Dependencies Get() const
-    {
-        return { .sampledTextures = { SampledTextures, SampledCount },
-                 .storageTextures = { StorageTextures, StorageCount },
-                 .buffers = { Buffers, BufferCount },
-                 .storageBuffers = { StorageBuffers, StorageBufferCount },
-                 .indirectBuffers = { IndirectBuffers, IndirectCount } };
-    }
-
-private:
-    static constexpr uint32_t TextureCapacity = 16;
-    static constexpr uint32_t BufferCapacity = 8;
-    const GPUTexture*         SampledTextures[TextureCapacity] = {};
-    const GPUTexture*         StorageTextures[TextureCapacity] = {};
-    const GPUBuffer*          Buffers[BufferCapacity] = {};
-    const GPUBuffer*          StorageBuffers[BufferCapacity] = {};
-    const GPUBuffer*          IndirectBuffers[BufferCapacity] = {};
-    uint32_t                  SampledCount = 0;
-    uint32_t                  StorageCount = 0;
-    uint32_t                  BufferCount = 0;
-    uint32_t                  StorageBufferCount = 0;
-    uint32_t                  IndirectCount = 0;
-};
-
 struct BufferCopyRegion
 {
     uint64_t srcOffset = 0;
@@ -466,13 +330,30 @@ class CommandList
 public:
     ~CommandList();
 
-    void BeginRendering(const RenderPassDesc&, const Dependencies& = {});
+    // Queue transitions for the next GPU command and return the descriptor used by the shader.
+    uint32_t Read(const GPUTexture* Texture);
+    uint32_t Read(const GPUTexture& Texture) { return Read(&Texture); }
+    uint32_t Read(const GPUBuffer* Buffer);
+    uint32_t Read(const GPUBuffer& Buffer) { return Read(&Buffer); }
+    uint32_t Read(BufferSrv View);
+    // Acceleration structure builds issue their own barrier before shader reads.
+    uint32_t Read(const GPUAccelerationStructure& Structure) { return Structure.GetSrvIndex(); }
+    uint32_t Write(const GPUTexture* Texture);
+    uint32_t Write(const GPUTexture& Texture) { return Write(&Texture); }
+    uint32_t Write(const GPUBuffer& Buffer);
+    void     Read(Span<const GPUBuffer*> Buffers);
+    void     Read(Span<const GPUTexture*> Textures);
+    void     Write(Span<const GPUBuffer*> Buffers);
+    void     Write(Span<const GPUTexture*> Textures);
+    void     Indirect(const GPUBuffer& Buffer);
+
+    void BeginRendering(const RenderPassDesc&);
     void EndRendering();
     void SetPipeline(const GPUPipeline&);
     void SetPipeline(const GPURayTracingPipeline&);
     void BuildAccelerationStructure(GPUAccelerationStructure&, Span<AccelerationStructureInstance> instances = {}, bool Update = false);
     void UpdateAccelerationStructure(GPUAccelerationStructure&);
-    void TraceRays(const GPURayTracingPipeline&, uint32_t Width, uint32_t Height, uint32_t Depth = 1, const Dependencies& = {});
+    void TraceRays(const GPURayTracingPipeline&, uint32_t Width, uint32_t Height, uint32_t Depth = 1);
     void SetVertexBuffer(uint32_t bindingIndex, const GPUBuffer&, uint64_t offset, uint32_t stride);
     void SetIndexBuffer(const GPUBuffer&, uint64_t offset, IndexType);
     void SetViewport(float x, float y, float Width, float Height, float minDepth = 0.0f, float maxDepth = 1.0f);
@@ -490,8 +371,8 @@ public:
     void DrawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, uint32_t firstVertex = 0);
     void DrawIndirect(const GPUBuffer& buffer, uint64_t offset, uint32_t drawCount);
     void DrawIndexedIndirect(const GPUBuffer& buffer, uint64_t offset, uint32_t drawCount);
-    void Dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1, const Dependencies& = {});
-    void DispatchIndirect(const GPUBuffer& buffer, uint64_t offset, const Dependencies& = {});
+    void Dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
+    void DispatchIndirect(const GPUBuffer& buffer, uint64_t offset);
 
     void BeginGpuTimestamp(const char* name);
     void EndGpuTimestamp();
@@ -517,11 +398,12 @@ private:
     void         BeginGpuFrameProfile();
     void         EndGpuFrameProfile();
     void         AddBufferBarriers(Span<const GPUBuffer*> buffers, bool storage);
-    void         AddIndirectBarriers(Span<const GPUBuffer*> buffers);
+    void         AddTextureBarrier(const GPUTexture& Texture, ResourceState State);
+    void         FlushBarriers();
     Buffer*      CreateUploadBuffer(uint64_t Size);
     void         Barrier(uint32_t bufferCount, BufferBarrier*, uint32_t textureCount, TextureBarrier*, uint32_t renderTargetCount,
                          RenderTargetBarrier*);
-    void         Barrier(const Dependencies&, const GPUBuffer* pIndirectBuffer);
+    friend void  ExecuteFrameGraph(FrameGraph*, CommandList&, void*);
 
     Cmd*                 pCmd = nullptr;
     RenderContext*       pContext = nullptr;

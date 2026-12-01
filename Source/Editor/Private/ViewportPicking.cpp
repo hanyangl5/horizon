@@ -173,17 +173,17 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
 {
     const hz::GPUBuffer* Lists[] = { &Draws.GetCommands(Draws.GetOpaqueList()), &Draws.GetCommands(Draws.GetTransparentList()) };
     const uint32_t       Count = TransparentEnabled ? 2u : 1u;
-    hz::Dependencies     Dependencies = Draws.GetDependencies(*Frame.Buffer, View);
-    Dependencies.indirectBuffers = { Lists, Count };
-    Cmd.BeginRendering(
-        {
-            .colorAttachments = { { .pTexture = &Target, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } },
-            .depthAttachment = { .pTexture = &Depth,
-                                 .loadAction = LOAD_ACTION_CLEAR,
-                                 .storeAction = STORE_ACTION_DONTCARE,
-                                 .ClearValue = { .Depth = 1.0f } },
-        },
-        Dependencies);
+    for (uint32_t I = 0; I < Count; ++I)
+    {
+        Cmd.Indirect(*Lists[I]);
+    }
+    Cmd.BeginRendering({
+        .colorAttachments = { { .pTexture = &Target, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } },
+        .depthAttachment = { .pTexture = &Depth,
+                             .loadAction = LOAD_ACTION_CLEAR,
+                             .storeAction = STORE_ACTION_DONTCARE,
+                             .ClearValue = { .Depth = 1.0f } },
+    });
     Cmd.SetViewport(-float(OriginX), -float(OriginY), float(Context.GetWidth()), float(Context.GetHeight()));
     Cmd.SetScissor(0, 0, Target.GetWidth(), Target.GetHeight());
     Cmd.SetPipeline(Selected.IsValid() ? MaskPipeline : PickPipeline);
@@ -195,9 +195,9 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
             Cmd.SetRootConstant({ Selected.index, Selected.generation }, 1);
         }
         Cmd.SetRootConstant(
-            { Frame.Index, Gpu.instances.GetSrvIndex(), Gpu.materials.GetSrvIndex(), UINT32_MAX, Sampler.GetIndex() },
+            { Cmd.Read(Frame), Cmd.Read(Gpu.instances), Cmd.Read(Gpu.materials), UINT32_MAX, Sampler.GetIndex() },
             Geometry.BindingSlot);
-        Cmd.SetRootConstant({ Draws.GetDrawData().GetSrvIndex() }, Geometry.DrawSlot);
+        Cmd.SetRootConstant({ Cmd.Read(Draws.GetDrawData()) }, Geometry.DrawSlot);
         for (uint32_t I = 0; I < Count; ++I)
         {
             Cmd.DrawIndirect(*Lists[I], 0, Draws.GetCount());
@@ -234,7 +234,9 @@ void ViewportPicking::Record(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz
         DrawIds(Cmd, Frame, View, Draws, Sampler, TransparentEnabled, {}, PickIds, PickDepth, PickX & ~7u, PickY & ~7u);
         Cmd.SetPipeline(PickReadPipeline);
         Cmd.SetRootConstant({ PickIds.GetSrvIndex(), PickOutput.GetUavIndex(), PickX & 7u, PickY & 7u });
-        Cmd.Dispatch(1, 1, 1, { .sampledTextures = { &PickIds }, .storageBuffers = { &PickOutput } });
+        Cmd.Read(PickIds);
+        Cmd.Write(PickOutput);
+        Cmd.Dispatch(1, 1, 1);
         Cmd.CopyBuffer(Readback->Buffer, 0, PickOutput, 0, 8);
     }
     if (Selected.IsValid())
@@ -251,9 +253,9 @@ void ViewportPicking::Record(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz
                         JitterY,
                         uint32_t(Context.GetOutputMode()),
                         OutlineFormat != hz::Format::R8G8B8A8_SRGB && OutlineFormat != hz::Format::B8G8R8A8_SRGB };
+        Cmd.Read(SelectionMask);
         Cmd.BeginRendering(
-            { .colorAttachments = { { .pTexture = &Backbuffer, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } } },
-            { .sampledTextures = { &SelectionMask } });
+            { .colorAttachments = { { .pTexture = &Backbuffer, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } } });
         Cmd.SetViewport(0, 0, float(Backbuffer.GetWidth()), float(Backbuffer.GetHeight()));
         Cmd.SetScissor(0, 0, Backbuffer.GetWidth(), Backbuffer.GetHeight());
         Cmd.SetPipeline(OutlinePipeline);

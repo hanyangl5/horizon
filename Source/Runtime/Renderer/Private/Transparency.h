@@ -35,6 +35,4 @@ private:
     hz::GPUPipeline                  GatherPipeline;
     hz::GPUPipeline                  ResolvePipeline;
     hz::GPUSampler                   SurfaceSampler;
-    hz::Array<const hz::GPUTexture*> Sampled;
-    hz::Array<const hz::GPUBuffer*>  Buffers;
 };

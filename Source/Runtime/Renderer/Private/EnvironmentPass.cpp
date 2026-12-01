@@ -83,9 +83,9 @@ void EnvironmentPass::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, co
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("EnvironmentPass::execute");
     ASSERT(IsValid());
-    hz::DependencyList    Dependencies;
-    const SkyboxConstants Constants = { .FrameDataSrv = Dependencies.Read(Frame),
-                                        .EnvironmentSrv = Dependencies.Sample(&Sky),
+
+    const SkyboxConstants Constants = { .FrameDataSrv = Commands.Read(Frame),
+                                        .EnvironmentSrv = Commands.Read(Sky),
                                         .EnvironmentSampler = Sampler.GetIndex(),
                                         .Intensity = Intensity,
                                         .Tint = Tint,
@@ -93,8 +93,7 @@ void EnvironmentPass::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, co
     Commands.BeginGpuTimestamp("Skybox");
     Commands.BeginRendering(
         { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } },
-          .depthAttachment = { .pTexture = &Depth, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } },
-        Dependencies.Get());
+          .depthAttachment = { .pTexture = &Depth, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } });
     Commands.SetViewport(0, 0, (float)Color.GetWidth(), (float)Color.GetHeight());
     Commands.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
     Commands.SetPipeline(Pipeline);

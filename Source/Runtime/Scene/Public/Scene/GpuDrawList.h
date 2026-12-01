@@ -75,7 +75,6 @@ public:
     DrawListID         GetOpaqueList() const { return OpaqueList; }
     DrawListID         GetTransparentList() const { return TransparentList; }
     DrawListID         GetShadowCasterList() const { return ShadowCasterList; }
-    Dependencies       GetDependencies(const GPUBuffer& Frame, const SceneView& View, const GPUBuffer* Indirect = nullptr) const;
     // The registered filters with each list's UAV index filled in, one DrawListFilter per list.
     const GPUBuffer&   GetFilters() const { return FilterBuffer; }
     uint32_t           GetListCount() const { return ListCount; }
@@ -99,8 +98,5 @@ private:
     uint64_t                             GeometryRevision = 0;
     Array<uint32_t>                      MaterialIds;
     uint64_t                             MaterialRevision = 0;
-    mutable Array<const GPUBuffer*>      Buffers;
-    mutable Array<const GPUTexture*>     Textures;
-    mutable const GPUBuffer*             IndirectDependency = nullptr;
 };
 } // namespace hz

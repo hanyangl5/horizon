@@ -176,6 +176,7 @@ void ExecuteFrameGraph(FrameGraph* Graph, CommandList& Commands, void* FrameData
             .Height = Graph->Height,
         };
         Pass.Desc.Execute(Context, Pass.Desc.UserData);
+        Commands.FlushBarriers();
     }
     FinishFrameGraphFrame(Graph);
 }

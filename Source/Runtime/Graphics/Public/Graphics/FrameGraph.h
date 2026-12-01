@@ -7,8 +7,8 @@ namespace hz
 {
 // A frame graph is a list of passes registered once at initialization. Each pass declares the textures and buffers it
 // reads and writes; compiling the graph culls passes whose results nothing needs, resolves viewport-relative sizes,
-// and lets transient textures with disjoint lifetimes share one GPU texture. Barriers stay with the command list, which
-// transitions every resource a command declares in its Dependencies, so the graph never tracks resource states.
+// and lets transient textures with disjoint lifetimes share one GPU texture. CommandList records resource transitions
+// when a pass binds a resource and emits the barriers before the GPU command.
 struct FrameGraph;
 
 struct FrameGraphTexture

@@ -25,10 +25,20 @@ void SkinningPass::Execute(hz::CommandList& Commands, const hz::GpuSkinning& Ski
     {
         return;
     }
-    const SkinningConstants Constants = { .JobsSrv = Skinning.GetJobs().GetSrvIndex(), .PaletteSrv = Skinning.GetPalette().GetSrvIndex() };
+    const SkinningConstants Constants = { .JobsSrv = Commands.Read(Skinning.GetJobs()), .PaletteSrv = Commands.Read(Skinning.GetPalette()) };
     Commands.BeginGpuTimestamp("Skinning");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Skinning.GetMaxVertexCount() + 63) / 64, Skinning.GetJobCount(), 1, Skinning.GetDependencies());
+    const hz::Span<hz::GpuSkinnedVertices> Streams = Skinning.GetSkinnedVertices();
+    for (const hz::GpuSkinnedVertices& Vertices : Streams)
+    {
+        Commands.Write({ &Vertices.Positions, &Vertices.Normals, &Vertices.Texcoords });
+    }
+    Commands.Dispatch((Skinning.GetMaxVertexCount() + 63) / 64, Skinning.GetJobCount(), 1);
+    // Draws and BLAS builds access these streams indirectly through the GPU scene.
+    for (const hz::GpuSkinnedVertices& Vertices : Streams)
+    {
+        Commands.Read({ &Vertices.Positions, &Vertices.Normals, &Vertices.Texcoords });
+    }
     Commands.EndGpuTimestamp();
 }

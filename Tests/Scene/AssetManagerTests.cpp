@@ -416,7 +416,9 @@ TEST_F(TextureAssetLiveTest, UploadsSamplesAndRetiresTextureAfterSubmission)
     hz::CommandList& commands = context.AcquireCommandList();
     commands.SetPipeline(pipeline);
     commands.SetRootConstant({ texture.GetSrvIndex(), output.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &texture }, .storageBuffers = { &output } });
+    commands.Read(texture);
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, 16);
     // The open command list references the texture, so its Release waits for that work.
     assetManager.Release(Handle);

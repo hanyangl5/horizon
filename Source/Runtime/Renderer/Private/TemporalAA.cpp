@@ -38,15 +38,14 @@ TemporalJitter TemporalAA::GetJitter(uint32_t FrameIndex, uint32_t Width, uint32
 void TemporalAA::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::GPUSampler& Sampler, const TemporalAAInputs& Inputs,
                          const hz::GPUTexture& Output, TemporalJitter Jitter, TemporalJitter PreviousJitter) const
 {
-    hz::DependencyList        Dependencies;
     const TemporalAAConstants Constants = {
-        .CurrentSrv = Dependencies.Sample(Inputs.Color),
-        .OpaqueSrv = Dependencies.Sample(Inputs.Opaque),
-        .DepthSrv = Dependencies.Sample(Inputs.Depth),
-        .MotionSrv = Dependencies.Sample(Inputs.Motion),
-        .FrameDataSrv = Dependencies.Read(Frame),
-        .HistorySrv = Dependencies.Sample(Inputs.History),
-        .OutputUav = Dependencies.Store(&Output),
+        .CurrentSrv = Commands.Read(Inputs.Color),
+        .OpaqueSrv = Commands.Read(Inputs.Opaque),
+        .DepthSrv = Commands.Read(Inputs.Depth),
+        .MotionSrv = Commands.Read(Inputs.Motion),
+        .FrameDataSrv = Commands.Read(Frame),
+        .HistorySrv = Commands.Read(Inputs.History),
+        .OutputUav = Commands.Write(Output),
         .LinearSampler = Sampler.GetIndex(),
         .JitterX = Jitter.X,
         .JitterY = Jitter.Y,
@@ -56,6 +55,6 @@ void TemporalAA::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const h
     Commands.BeginGpuTimestamp("Temporal AA");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Output.GetWidth() + 7) / 8, (Output.GetHeight() + 7) / 8, 1, Dependencies.Get());
+    Commands.Dispatch((Output.GetWidth() + 7) / 8, (Output.GetHeight() + 7) / 8, 1);
     Commands.EndGpuTimestamp();
 }

@@ -39,22 +39,20 @@ void FrustumCulling::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, con
     const uint32_t             ListCount = Draws.GetListCount();
     Commands.BeginGpuTimestamp("GPU Frustum Culling");
     Commands.SetPipeline(Pipeline);
-    const CullingConstants Binding = { .FrameDataSrv = Frame.Index,
-                                       .DrawsSrv = DrawData.GetSrvIndex(),
-                                       .InstancesSrv = Gpu.instances.GetSrvIndex(),
-                                       .MaterialsSrv = Gpu.materials.GetSrvIndex(),
-                                       .FiltersSrv = Filters.GetSrvIndex(),
+    const CullingConstants Binding = { .FrameDataSrv = Commands.Read(Frame),
+                                       .DrawsSrv = Commands.Read(DrawData),
+                                       .InstancesSrv = Commands.Read(Gpu.instances),
+                                       .MaterialsSrv = Commands.Read(Gpu.materials),
+                                       .FiltersSrv = Commands.Read(Filters),
                                        .FilterCount = ListCount,
                                        .DrawCount = Count,
                                        .CullingEnabled = Culling ? 1u : 0u };
     Commands.SetRootConstants(Binding);
-    const hz::GPUBuffer* Outputs[hz::GpuDrawList::MaxLists];
     for (uint32_t List = 0; List < ListCount; ++List)
     {
-        Outputs[List] = &Draws.GetCommands({ List });
+        Commands.Write(Draws.GetCommands({ List }));
     }
-    Commands.Dispatch(
-        (Count + 63) / 64, 1, 1,
-        { .buffers = { Frame.Buffer, &DrawData, &Gpu.instances, &Gpu.materials, &Filters }, .storageBuffers = { Outputs, ListCount } });
+
+    Commands.Dispatch((Count + 63) / 64, 1, 1);
     Commands.EndGpuTimestamp();
 }

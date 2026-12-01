@@ -70,8 +70,8 @@ public:
                  const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
                  bool HybridEnabled, bool UpdateScene);
     void StoreHybridSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color);
-    void ExecuteHybrid(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
-                       const hz::GpuDrawList& Draws, const LightingResources& Lighting, const HybridReflectionView& HybridView);
+    void ExecuteHybrid(hz::CommandList& Commands, const DeferredGBuffer& GBuffer, const hz::SceneView& View, const hz::GpuDrawList& Draws,
+                       const LightingResources& Lighting, const HybridReflectionView& HybridView);
     bool IsSupported() const { return Supported; }
     RayTracedEffectsSettings Settings;
 

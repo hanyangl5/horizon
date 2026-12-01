@@ -71,8 +71,6 @@ public:
     // Null when the instance renders its mesh streams.
     const GpuSkinnedVertices* Find(RenderInstanceID Instance) const;
     Span<GpuSkinnedVertices>  GetSkinnedVertices() const;
-    // The dispatch reads the palette, the jobs and the source streams and writes the skinned streams.
-    Dependencies              GetDependencies() const;
 
 private:
     GpuSkinningData* Data = nullptr;

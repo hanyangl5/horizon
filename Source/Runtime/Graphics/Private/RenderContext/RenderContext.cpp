@@ -608,6 +608,7 @@ SubmitHandle RenderContext::Submit(CommandList& Commands, const GPUTexture* Pres
     ASSERT(Commands.commandIndex < maxCommandLists);
     CommandResources& Resources = commandResources[Commands.commandIndex];
     ASSERT(&Commands == &Resources.commands && Commands.pCmd == Resources.pCmd && !Resources.submitId);
+    Commands.FlushBarriers();
     if (Present)
     {
         ASSERT(imageAcquired && Present == &backbuffers[swapchainImageIndex]);

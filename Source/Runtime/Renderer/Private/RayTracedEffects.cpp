@@ -71,9 +71,9 @@ RayTracedEffects::~RayTracedEffects() = default;
 
 void RayTracedEffects::MarkDirty() { MarkedDirty = true; }
 
-void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
-                               const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
-                               bool HybridEnabled, bool UpdateScene)
+void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer,
+                               const hz::SceneView& View, const hz::GpuDrawList& Draws, const LightingResources& Lighting,
+                               const RayTracedEffectsTargets& Targets, bool HybridEnabled, bool UpdateScene)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("RayTracedEffects::execute");
     if (!Supported)
@@ -109,27 +109,23 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
         RayScene.Update(Commands, View, Draws);
         Commands.EndGpuTimestamp();
     }
-    const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
-    const hz::GPUBuffer&                DrawData = Draws.GetDrawData();
-    const hz::GpuSceneBuffers&          Buffers = View.GpuScene.GetBuffers();
-    const auto                          GetTextureSrv = [](const hz::GPUTexture* Texture)
-    { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
-    RTConstants Constants = {
-        .FrameDataSrv = Frame.Index,
-        .LightingFrameSrv = Lighting.LightingFrame.Index,
-        .DrawsSrv = DrawData.GetSrvIndex(),
-        .MaterialsSrv = Buffers.materials.IsValid() ? Buffers.materials.GetSrvIndex() : UINT32_MAX,
-        .TexturesSrv = Buffers.textures.IsValid() ? Buffers.textures.GetSrvIndex() : UINT32_MAX,
+    const hz::GpuSceneBuffers& Buffers = View.GpuScene.GetBuffers();
+    RTConstants                Constants = {
+        .FrameDataSrv = Commands.Read(Frame),
+        .LightingFrameSrv = Commands.Read(Lighting.LightingFrame),
+        .DrawsSrv = Commands.Read(Draws.GetDrawData()),
+        .MaterialsSrv = Commands.Read(Buffers.materials),
+        .TexturesSrv = Commands.Read(Buffers.textures),
         .MaterialSampler = MaterialSampler.GetIndex(),
-        .TlasSrv = TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
-        .NormalSrv = GBuffer.NormalMaterial->GetSrvIndex(),
-        .DepthSrv = GBuffer.Depth->GetSrvIndex(),
-        .OutputUav = Result.GetUavIndex(),
-        .BlueNoiseSrv = BlueNoise.GetSrvIndex(),
-        .EnvironmentSrv = GetTextureSrv(Lighting.Environment),
-        .IrradianceSrv = GetTextureSrv(Lighting.Irradiance),
-        .BrdfLutSrv = GetTextureSrv(Lighting.BRDFLut),
-        .EnvironmentSampler = Lighting.EnvironmentSampler ? Lighting.EnvironmentSampler->GetIndex() : UINT32_MAX,
+        .TlasSrv = Commands.Read(RayScene.GetSceneTLAS()),
+        .NormalSrv = Commands.Read(GBuffer.NormalMaterial),
+        .DepthSrv = Commands.Read(GBuffer.Depth),
+        .OutputUav = Commands.Write(Result),
+        .BlueNoiseSrv = Commands.Read(BlueNoise),
+        .EnvironmentSrv = UINT32_MAX,
+        .IrradianceSrv = UINT32_MAX,
+        .BrdfLutSrv = UINT32_MAX,
+        .EnvironmentSampler = UINT32_MAX,
         .ShadowsEnabled = Current.Shadows,
         .AoEnabled = Current.AO,
         .AoSamples = TF_MAX(Settings.AOSamples, 1u),
@@ -139,16 +135,10 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
         .AoRadius = Current.AORadius,
         .ShadowRadius = Lighting.ShadowConeRadius,
     };
-    const hz::Dependencies SceneDependencies = Draws.GetDependencies(*Frame.Buffer, View);
     Commands.BeginGpuTimestamp("RT Shadow AO");
     Commands.SetPipeline(ShadowPipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16, 1,
-                      { .sampledTextures = { GBuffer.NormalMaterial, GBuffer.Depth, &BlueNoise },
-                        .storageTextures = { &Result },
-                        .buffers = { Lighting.LightingFrame.Buffer },
-
-                        .pShared = &SceneDependencies });
+    Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16);
     Commands.EndGpuTimestamp();
 
     Denoiser->DenoiseShadowAO(Commands, Frame, GBuffer, Settings, Targets, !MarkedDirty);
@@ -161,38 +151,33 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
         return;
     }
     Commands.BeginGpuTimestamp("RT Reflection");
-    Constants.OutputUav = Reflection.GetUavIndex();
+    Constants.OutputUav = Commands.Write(Reflection);
     if (!Current.Reflections)
     {
         Constants.TlasSrv = UINT32_MAX;
     }
+    Constants.EnvironmentSrv = Commands.Read(Lighting.Environment);
+    Constants.IrradianceSrv = Commands.Read(Lighting.Irradiance);
+    Constants.BrdfLutSrv = Commands.Read(Lighting.BRDFLut);
+    Constants.EnvironmentSampler = Lighting.EnvironmentSampler ? Lighting.EnvironmentSampler->GetIndex() : UINT32_MAX;
     Commands.SetPipeline(ReflectionPipeline);
     Commands.SetRootConstants(Constants);
-    Commands.TraceRays(ReflectionPipeline, Width, Height, 1,
-                       { .sampledTextures = { GBuffer.NormalMaterial, GBuffer.Depth, &BlueNoise, Lighting.Environment, Lighting.Irradiance,
-                                              Lighting.BRDFLut },
-                         .storageTextures = { &Reflection },
-                         .buffers = { Lighting.LightingFrame.Buffer },
-                         .pShared = &SceneDependencies });
-
+    Commands.TraceRays(ReflectionPipeline, Width, Height);
     Commands.EndGpuTimestamp();
     Denoiser->DenoiseReflections(Commands, Frame, GBuffer, Settings, Targets, !MarkedDirty);
     MarkedDirty = false;
 }
 
-void RayTracedEffects::ExecuteHybrid(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer,
-                                     const hz::SceneView& View, const hz::GpuDrawList& Draws, const LightingResources& Lighting,
+void RayTracedEffects::ExecuteHybrid(hz::CommandList& Commands, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
+                                     const hz::GpuDrawList& Draws, const LightingResources& Lighting,
                                      const HybridReflectionView& HybridView)
 {
     if (!Hybrid)
     {
         Hybrid = hz::MakeUnique<HybridReflections>(Context);
     }
-    const hz::GPUBuffer&                DrawData = Draws.GetDrawData();
-    const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
-    Hybrid->Execute(Commands, HybridView, GBuffer, Lighting, { .Buffer = &DrawData, .Index = DrawData.GetSrvIndex() },
-                    View.GpuScene.GetBuffers().materials, TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
-                    Draws.GetDependencies(*Frame.Buffer, View), HybridDirty);
+    Hybrid->Execute(Commands, HybridView, GBuffer, Lighting, Draws.GetDrawData(), View.GpuScene.GetBuffers().materials,
+                    Commands.Read(RayScene.GetSceneTLAS()), HybridDirty);
 }
 
 void RayTracedEffects::StoreHybridSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color)

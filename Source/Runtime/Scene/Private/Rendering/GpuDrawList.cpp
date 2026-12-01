@@ -1,8 +1,6 @@
 #include "Scene/GpuDrawList.h"
 #include "Profiler/IProfiler.h"
 #include "Core/ILog.h"
-#include "Scene/MeshAsset.h"
-#include "Scene/TextureAsset.h"
 #include "Scene/GpuSkinning.h"
 
 namespace hz
@@ -207,74 +205,5 @@ void GpuDrawList::Prepare(const SceneView& View)
         const bool Uploaded = Context.UpdateBuffer(DrawBuffer, 0, DrawData.GetData(), uint64_t(Count) * sizeof(GpuDrawData));
         ASSERT(Uploaded);
     }
-}
-
-Dependencies GpuDrawList::GetDependencies(const GPUBuffer& Frame, const SceneView& View, const GPUBuffer* Indirect) const
-{
-    Buffers.Clear();
-    Textures.Clear();
-    Buffers.PushBack(&Frame);
-    Buffers.PushBack(&GetDrawData());
-    const GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
-    if (Gpu.instances.IsValid())
-    {
-        Buffers.PushBack(&Gpu.instances);
-    }
-    if (Gpu.materials.IsValid())
-    {
-        Buffers.PushBack(&Gpu.materials);
-    }
-    if (Gpu.textures.IsValid())
-    {
-        Buffers.PushBack(&Gpu.textures);
-    }
-    const GpuAssetTables& Tables = View.GpuScene.GetAssetTables();
-    const GPUBuffer*      Previous = nullptr;
-    for (const GpuMeshData& MeshData : Tables.meshes)
-    {
-        if (!MeshData.id.IsValid())
-        {
-            continue;
-        }
-        const MeshAsset* Mesh = View.Assets.GetMesh({ .index = MeshData.id.index, .generation = MeshData.id.generation });
-        ASSERT(Mesh);
-        if (&Mesh->GetIndexBuffer() == Previous)
-        {
-            continue;
-        }
-        Previous = &Mesh->GetIndexBuffer();
-        Buffers.PushBack(Previous);
-        for (uint32_t Index = 0; Index < Mesh->GetVertexBufferCount(); ++Index)
-        {
-            if (Mesh->GetVertexBuffer(Index).IsValid())
-            {
-                Buffers.PushBack(&Mesh->GetVertexBuffer(Index));
-            }
-        }
-    }
-    if (View.Skinning)
-    {
-        for (const GpuSkinnedVertices& Vertices : View.Skinning->GetSkinnedVertices())
-        {
-            Buffers.PushBack(&Vertices.Positions);
-            Buffers.PushBack(&Vertices.Normals);
-            if (Vertices.Texcoords.IsValid())
-            {
-                Buffers.PushBack(&Vertices.Texcoords);
-            }
-        }
-    }
-    for (const GpuTextureData& TextureData : Tables.textures)
-    {
-        if (TextureData.id.IsValid())
-        {
-            Textures.PushBack(
-                &View.Assets.GetTexture({ .index = TextureData.id.index, .generation = TextureData.id.generation })->GetTexture());
-        }
-    }
-    IndirectDependency = Indirect;
-    return { .sampledTextures = { Textures.GetData(), Textures.Size() },
-             .buffers = { Buffers.GetData(), Buffers.Size() },
-             .indirectBuffers = { &IndirectDependency, Indirect ? 1u : 0u } };
 }
 } // namespace hz

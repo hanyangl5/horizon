@@ -107,7 +107,6 @@ public:
             Seen.PushBack(false);
         }
         Jobs.Clear();
-        JobMeshes.Clear();
         MaxVertexCount = 0;
         for (const RenderSkin& Skin : Scene.GetSkins())
         {
@@ -170,7 +169,6 @@ public:
                             .FirstVertex = First,
                             .VertexCount = Last - First,
                             .JointOffset = Skin.jointOffset });
-            JobMeshes.PushBack(Mesh);
             MaxVertexCount = TF_MAX(MaxVertexCount, Last - First);
         }
         for (uint32_t I = 0; I < Skinned.Size();)
@@ -203,39 +201,6 @@ public:
         }
     }
 
-    Dependencies GetDependencies() const
-    {
-        if (Jobs.Empty())
-        {
-            return {};
-        }
-        Reads.Clear();
-        Writes.Clear();
-        Reads.PushBack(&Current->Palette);
-        Reads.PushBack(&Current->Jobs);
-        for (const MeshAsset* Mesh : JobMeshes)
-        {
-            Reads.PushBack(&Mesh->GetVertexBuffer(Desc.PositionBinding));
-            Reads.PushBack(&Mesh->GetVertexBuffer(Desc.NormalBinding));
-            Reads.PushBack(&Mesh->GetVertexBuffer(Desc.JointBinding));
-            Reads.PushBack(&Mesh->GetVertexBuffer(Desc.WeightBinding));
-            if (HasStream(*Mesh, Desc.TexcoordBinding))
-            {
-                Reads.PushBack(&Mesh->GetVertexBuffer(Desc.TexcoordBinding));
-            }
-        }
-        for (const GpuSkinnedVertices& Vertices : Skinned)
-        {
-            Writes.PushBack(&Vertices.Positions);
-            Writes.PushBack(&Vertices.Normals);
-            if (Vertices.Texcoords.IsValid())
-            {
-                Writes.PushBack(&Vertices.Texcoords);
-            }
-        }
-        return { .buffers = { Reads.GetData(), Reads.Size() }, .storageBuffers = { Writes.GetData(), Writes.Size() } };
-    }
-
     RenderScene&                    Scene;
     AssetManager&                   AssetManager;
     RenderContext&                  Context;
@@ -251,9 +216,6 @@ public:
     SkinnedSlot*                    Slots = nullptr;
     Array<bool>                     Seen;
     Array<GpuSkinningJob>           Jobs;
-    Array<const MeshAsset*>         JobMeshes;
-    mutable Array<const GPUBuffer*> Reads;
-    mutable Array<const GPUBuffer*> Writes;
     uint32_t                        MaxVertexCount = 0;
 };
 
@@ -273,5 +235,4 @@ const GpuSkinnedVertices* GpuSkinning::Find(RenderInstanceID Instance) const
     return Vertices && Vertices->Positions.IsValid() ? Vertices : nullptr;
 }
 Span<GpuSkinnedVertices> GpuSkinning::GetSkinnedVertices() const { return { Data->Skinned.GetData(), Data->Skinned.Size() }; }
-Dependencies             GpuSkinning::GetDependencies() const { return Data->GetDependencies(); }
 } // namespace hz

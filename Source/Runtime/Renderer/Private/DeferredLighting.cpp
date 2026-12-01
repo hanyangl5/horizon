@@ -44,33 +44,32 @@ void DeferredLighting::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     ASSERT(Color.IsValid() && Resources.LightingFrame.IsValid());
     ASSERT(GBuffer.Emissive && GBuffer.NormalMaterial && GBuffer.BaseColorMetallic && GBuffer.Depth);
     ASSERT(Resources.Environment && Resources.BRDFLut && Resources.EnvironmentSampler);
-    hz::DependencyList Dependencies;
-    Dependencies.Read(Resources.LocalLights);
-    Dependencies.Read(Resources.ActiveLocalLights);
-    Dependencies.Read(Resources.TileLightBitMasks);
+
+    Commands.Read(Resources.LocalLights);
+    Commands.Read(Resources.ActiveLocalLights);
+    Commands.Read(Resources.TileLightBitMasks);
     const DeferredLightingConstants Constants = {
-        .FrameDataSrv = Dependencies.Read(Frame),
-        .LightingFrameSrv = Dependencies.Read(Resources.LightingFrame),
-        .EmissiveSrv = Dependencies.Sample(GBuffer.Emissive),
-        .NormalMaterialSrv = Dependencies.Sample(GBuffer.NormalMaterial),
-        .BaseColorMetallicSrv = Dependencies.Sample(GBuffer.BaseColorMetallic),
-        .DepthSrv = Dependencies.Sample(GBuffer.Depth),
-        .ShadowMapSrv = Dependencies.Sample(Resources.ShadowMap),
+        .FrameDataSrv = Commands.Read(Frame),
+        .LightingFrameSrv = Commands.Read(Resources.LightingFrame),
+        .EmissiveSrv = Commands.Read(GBuffer.Emissive),
+        .NormalMaterialSrv = Commands.Read(GBuffer.NormalMaterial),
+        .BaseColorMetallicSrv = Commands.Read(GBuffer.BaseColorMetallic),
+        .DepthSrv = Commands.Read(GBuffer.Depth),
+        .ShadowMapSrv = Commands.Read(Resources.ShadowMap),
         .ShadowComparisonSampler = GetSamplerBinding(Resources.ShadowComparisonSampler),
-        .EnvironmentSrv = Dependencies.Sample(Resources.Environment),
-        .IrradianceSrv = Dependencies.Sample(Resources.Irradiance),
-        .BrdfLutSrv = Dependencies.Sample(Resources.BRDFLut),
+        .EnvironmentSrv = Commands.Read(Resources.Environment),
+        .IrradianceSrv = Commands.Read(Resources.Irradiance),
+        .BrdfLutSrv = Commands.Read(Resources.BRDFLut),
         .EnvironmentSampler = GetSamplerBinding(Resources.EnvironmentSampler),
-        .RtShadowAOSrv = Dependencies.Sample(Resources.RTShadowAO),
-        .RtReflectionSrv = Dependencies.Sample(Resources.RTReflection),
-        .GTAOSrv = Dependencies.Sample(Resources.GTAO),
+        .RtShadowAOSrv = Commands.Read(Resources.RTShadowAO),
+        .RtReflectionSrv = Commands.Read(Resources.RTReflection),
+        .GTAOSrv = Commands.Read(Resources.GTAO),
     };
     Commands.BeginGpuTimestamp("DeferredLighting");
     // Keep graphics state active during GBV attachment-transition checks after DXR.
     Commands.SetPipeline(Pipeline);
     Commands.BeginRendering(
-        { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-        Dependencies.Get());
+        { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
     Commands.SetViewport(0, 0, (float)Color.GetWidth(), (float)Color.GetHeight());
     Commands.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
     Commands.SetRootConstants(Constants);

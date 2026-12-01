@@ -79,6 +79,7 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
     const uint32_t             Width = Depth.GetWidth();
     const uint32_t             Height = Depth.GetHeight();
     Cmd.BeginGpuTimestamp("Geometry");
+    Cmd.Indirect(Draws.GetCommands(Draws.GetOpaqueList()));
     Cmd.BeginRendering({
         .colorAttachments =  {
             { .pTexture = Textures[0], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE, .ClearValue = Black },
@@ -90,20 +91,20 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
                              .loadAction = LOAD_ACTION_CLEAR,
                              .storeAction = STORE_ACTION_STORE,
                              .ClearValue = { .Depth = 1.0f } },
-    }, Draws.GetDependencies(*Frame.Buffer, View, &Draws.GetCommands(Draws.GetOpaqueList())));
+    });
     Cmd.SetViewport(0, 0, (float)Width, (float)Height);
     Cmd.SetScissor(0, 0, Width, Height);
     Cmd.SetPipeline(Pipeline);
     const GeometryBindingConstants Binding = {
-        .FrameDataSrv = Frame.Index,
-        .InstancesSrv = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
-        .MaterialsSrv = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
-        .TexturesSrv = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
+        .FrameDataSrv = Cmd.Read(Frame),
+        .InstancesSrv = Cmd.Read(Gpu.instances),
+        .MaterialsSrv = Cmd.Read(Gpu.materials),
+        .TexturesSrv = Cmd.Read(Gpu.textures),
         .MaterialSampler = Sampler.GetIndex(),
     };
     Cmd.SetRootConstants(Binding, GeometryBindingSlot);
 
-    Cmd.SetRootConstant({ Draws.GetDrawData().GetSrvIndex() }, GeometryDrawSlot);
+    Cmd.SetRootConstant({ Cmd.Read(Draws.GetDrawData()) }, GeometryDrawSlot);
     if (Draws.GetCount())
     {
         Cmd.DrawIndirect(Draws.GetCommands(Draws.GetOpaqueList()), 0, Draws.GetCount());
@@ -449,7 +450,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                                                         .Output = *hz::GetFrameGraphTexture(Pass, T.HybridReflection),
                                                                         .EnvironmentIntensity = Frame.EnvironmentIntensity,
                                                                         .FrameNumber = Frame.FrameNumber };
-                                    static_cast<RayTracedEffects*>(UserData)->ExecuteHybrid(Pass.Commands, Frame.Frame, GBuffer, Frame.View,
+                                    static_cast<RayTracedEffects*>(UserData)->ExecuteHybrid(Pass.Commands, GBuffer, Frame.View,
                                                                                             Frame.Draws, Light, View);
                                 },
                                 .UserData = &State.RayTracing,
@@ -973,9 +974,9 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
     const GPUTexture& Target = Last.Target ? *Last.Target : *Backbuffer;
     if (Backbuffer && Backbuffer != &Target)
     {
+        Commands.Read(Target);
         Commands.BeginRendering(
-            { .colorAttachments = { { .pTexture = Backbuffer, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-            { .sampledTextures = { &Target } });
+            { .colorAttachments = { { .pTexture = Backbuffer, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
         Commands.SetViewport(0, 0, (float)Backbuffer->GetWidth(), (float)Backbuffer->GetHeight());
         Commands.SetScissor(0, 0, Backbuffer->GetWidth(), Backbuffer->GetHeight());
         Commands.SetPipeline(PresentPipeline);

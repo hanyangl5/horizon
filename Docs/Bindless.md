@@ -19,6 +19,6 @@ float4 PSMain(float2 uv : TEXCOORD0) : SV_Target0
 
 RootSignature 只接受 root constants；常量块名称需包含 `RootConstant` 或 `PushConstant`。普通 CBV/SRV/UAV 和 Sampler 使用 heap indexing，线程间变化的资源索引需使用 `NonUniformResourceIndex()`。
 
-资源索引不会延长资源生命周期。销毁资源前必须等待引用它的 GPU 工作完成，释放后的索引可以立即复用。绑定索引也不会自动执行 barrier：`Dependencies.buffers` 表示只读 Buffer，`storageBuffers` 表示 UAV 写入；Texture 分别使用 `sampledTextures` 和 `storageTextures`。
+资源索引不会延长资源生命周期。销毁资源前必须等待引用它的 GPU 工作完成，释放后的索引可以立即复用。填写根常量时使用 `CommandList::Read` 获取 SRV 索引，使用 `Write` 获取 UAV 索引。命令列表在执行相应的绘制、计算或光追命令前批量提交 barrier。
 
 UI、字体、虚拟摇杆和骨骼调试使用同一绑定方式。`RuntimeShaders` 构建目标编译它们的 HLSL，并输出至构建目录各配置下的 `CompiledShaders/DIRECT3D12`；Application 默认从可执行文件旁加载这些二进制 shader。

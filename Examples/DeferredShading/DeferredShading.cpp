@@ -210,7 +210,8 @@ void GeometryBuildPass::execute(hz::CommandList& commands) const
     commands.SetPipeline(pipeline);
     commands.SetRootConstant({ vertices.GetUavIndex(), indices.GetUavIndex() });
     const hz::GPUBuffer* buffers[] = { &vertices, &indices };
-    commands.Dispatch(1, 1, 1, { .storageBuffers = buffers });
+    commands.Write(buffers);
+    commands.Dispatch(1, 1, 1);
     commands.EndGpuTimestamp();
 }
 
@@ -341,6 +342,7 @@ void GBufferPass::execute(hz::CommandList& commands, const hz::GPUBuffer& vertic
     const ClearValue depthClear = { .Depth = 1.0f };
     commands.BeginGpuTimestamp("GBuffer");
     const hz::GPUBuffer* buffers[] = { &vertices, &indices };
+    commands.Read(buffers);
     commands.BeginRendering(
         {
             .colorAttachments =  {
@@ -351,8 +353,7 @@ void GBufferPass::execute(hz::CommandList& commands, const hz::GPUBuffer& vertic
                                  .loadAction = LOAD_ACTION_CLEAR,
                                  .storeAction = STORE_ACTION_STORE,
                                  .ClearValue = depthClear },
-        },
-        { .buffers = buffers });
+        });
     commands.SetViewport(0.0f, 0.0f, (float)Width, (float)Height);
     commands.SetScissor(0, 0, Width, Height);
     commands.SetPipeline(pipeline);
@@ -431,6 +432,7 @@ void LightingPass::execute(hz::CommandList& commands, const hz::GPUTexture& back
     const ClearValue Clear = { .r = 0.02f, .g = 0.025f, .b = 0.03f, .a = 1.0f };
     commands.BeginGpuTimestamp("Lighting");
     const hz::GPUTexture* sampledTextures[] = { &albedo, &normal, &Depth };
+    commands.Read(sampledTextures);
     commands.BeginRendering(
         {
             .colorAttachments = { {
@@ -439,8 +441,7 @@ void LightingPass::execute(hz::CommandList& commands, const hz::GPUTexture& back
                 .storeAction = STORE_ACTION_STORE,
                 .ClearValue = Clear,
             } },
-        },
-        { .sampledTextures = sampledTextures });
+        });
     commands.SetViewport(0.0f, 0.0f, (float)Width, (float)Height);
     commands.SetScissor(0, 0, Width, Height);
     commands.SetPipeline(pipeline);

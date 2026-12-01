@@ -217,9 +217,7 @@ void CommandList::BuildAccelerationStructure(GPUAccelerationStructure& Structure
     RaytracingBuildASDesc Desc = { .pAccelerationStructure = DataValue.pStructure, .issueRWBarrier = true, .Update = Update };
     if (DataValue.Type == ACCELERATION_STRUCTURE_TYPE_BOTTOM)
     {
-        arrsetlen(bufferBarriers, 0);
         AddBufferBarriers({ DataValue.inputs.GetData(), DataValue.inputs.Size() }, false);
-        Barrier((uint32_t)arrlen(bufferBarriers), bufferBarriers, 0, nullptr, 0, nullptr);
     }
     else
     {
@@ -238,6 +236,7 @@ void CommandList::BuildAccelerationStructure(GPUAccelerationStructure& Structure
         Desc.instanceCount = DataValue.instances.Size();
         DataValue.builtCount = DataValue.instances.Size();
     }
+    FlushBarriers();
     cmdBuildAccelerationStructure(pCmd, pContext->pRaytracing, &Desc);
     DataValue.built = true;
     DataValue.dirty = false;
@@ -438,11 +437,10 @@ void CommandList::SetPipeline(const GPURayTracingPipeline& PipelineObject)
     pCurrentDrawIndirectSignature = nullptr;
     cmdBindRaytracingPipeline(pCmd, PipelineObject.pPipeline);
 }
-void CommandList::TraceRays(const GPURayTracingPipeline& PipelineObject, uint32_t Width, uint32_t Height, uint32_t Depth,
-                            const Dependencies& DependenciesValue)
+void CommandList::TraceRays(const GPURayTracingPipeline& PipelineObject, uint32_t Width, uint32_t Height, uint32_t Depth)
 {
     ASSERT(PipelineObject.IsValid() && Width && Height && Depth);
-    Barrier(DependenciesValue, nullptr);
+    FlushBarriers();
     cmdTraceRays(pCmd, PipelineObject.pPipeline, Width, Height, Depth);
 }
 } // namespace hz

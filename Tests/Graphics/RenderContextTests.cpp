@@ -162,7 +162,8 @@ TEST(RenderContextLiveTest, CompilesSlangWithBindlessResources)
     hz::CommandList& commands = context.AcquireCommandList();
     commands.SetPipeline(pipeline);
     commands.SetRootConstant({ output.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .storageBuffers = { &output } });
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, 4 * sizeof(uint32_t));
     context.Wait(context.Submit(commands));
     const uint32_t* values = (const uint32_t*)readback.Get()->pCpuMappedAddress;
@@ -373,12 +374,15 @@ TEST(RenderContextLiveTest, SamplesBindlessTexturesAndRecyclesViews)
     commands.SetPipeline(write);
     commands.SetRootConstant({ indices, 4 });
     commands.SetRootConstant({ indices + 4, 4 }, 4);
-    commands.Dispatch(1, 1, 1, { .storageTextures = { &textures[0], &textures[1] } });
+    commands.Write({ &textures[0], &textures[1] });
+    commands.Dispatch(1, 1, 1);
     commands.SetPipeline(read);
     commands.SetRootConstant({ indices, 4 });
     commands.SetRootConstant({ indices + 4, 4 }, 4);
-    commands.Dispatch(1, 1, 1,
-                      { .sampledTextures = { &textures[0], &textures[1] }, .buffers = { &config, &raw }, .storageBuffers = { &output } });
+    commands.Read({ &textures[0], &textures[1] });
+    commands.Read({ &config, &raw });
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, 32);
     context.Wait(context.Submit(commands));
     const uint32_t  expected[] = { 513, 3, 3, 513, 3, 513, 3, 513 };
@@ -577,10 +581,9 @@ TEST(RenderContextLiveTest, StructuredUploadsKeepElementZeroAcrossFramePartition
         EXPECT_NE(cameraView.Index, lightView.Index);
         hz::CommandList& commands = context.AcquireCommandList();
         commands.SetPipeline(pipeline);
-        hz::DependencyList dependencies;
-        commands.SetRootConstant({ dependencies.Read(cameraView), dependencies.Read(lightView), dependencies.Write(output) });
-        EXPECT_EQ(dependencies.Get().buffers.Count, 1u);
-        commands.Dispatch(1, 1, 1, dependencies.Get());
+
+        commands.SetRootConstant({ commands.Read(cameraView), commands.Read(lightView), commands.Write(output) });
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(result, i * 8, output, 0, 8);
         last = context.Submit(commands);
         resources.EndFrame(last);
@@ -597,24 +600,23 @@ TEST(RenderContextLiveTest, StructuredUploadsKeepElementZeroAcrossFramePartition
 #endif
 }
 
-TEST(DependencyListTest, SkipsOptionalResourcesAndReportsIndices)
+TEST(RenderContextLiveTest, SkipsOptionalBindings)
 {
-    hz::GPUTexture     texture;
-    hz::GPUBuffer      buffer;
-    hz::DependencyList dependencies;
-    // Null and uninitialized handles are optional: they report the invalid index and Add no Barrier.
-    EXPECT_EQ(dependencies.Sample(nullptr), UINT32_MAX);
-    EXPECT_EQ(dependencies.Sample(&texture), UINT32_MAX);
-    EXPECT_EQ(dependencies.Store(nullptr), UINT32_MAX);
-    EXPECT_EQ(dependencies.Store(&texture), UINT32_MAX);
-    EXPECT_EQ(dependencies.Read(buffer), UINT32_MAX);
-    EXPECT_EQ(dependencies.Read(nullptr), UINT32_MAX);
-    EXPECT_EQ(dependencies.Write(buffer), UINT32_MAX);
-    dependencies.Indirect(buffer);
-    const hz::Dependencies recorded = dependencies.Get();
-    EXPECT_EQ(recorded.sampledTextures.Count, 0u);
-    EXPECT_EQ(recorded.storageTextures.Count, 0u);
-    EXPECT_EQ(recorded.buffers.Count, 0u);
-    EXPECT_EQ(recorded.storageBuffers.Count, 0u);
-    EXPECT_EQ(recorded.indirectBuffers.Count, 0u);
+#if defined(_WINDOWS)
+    hz::RenderContext context({ .pAppName = "OptionalBindings" });
+    hz::CommandList& commands = context.AcquireCommandList();
+    const hz::GPUTexture texture;
+    const hz::GPUBuffer buffer;
+    EXPECT_EQ(commands.Read(static_cast<const hz::GPUTexture*>(nullptr)), UINT32_MAX);
+    EXPECT_EQ(commands.Read(texture), UINT32_MAX);
+    EXPECT_EQ(commands.Write(nullptr), UINT32_MAX);
+    EXPECT_EQ(commands.Write(texture), UINT32_MAX);
+    EXPECT_EQ(commands.Read(buffer), UINT32_MAX);
+    EXPECT_EQ(commands.Read(hz::BufferSrv{}), UINT32_MAX);
+    EXPECT_EQ(commands.Write(buffer), UINT32_MAX);
+    commands.Indirect(buffer);
+    context.Wait(context.Submit(commands));
+#else
+    GTEST_SKIP() << "Requires D3D12";
+#endif
 }

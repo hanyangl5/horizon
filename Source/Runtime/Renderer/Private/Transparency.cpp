@@ -73,90 +73,56 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
     const uint32_t        Height = Color.GetHeight();
     const uint32_t        MaxNodes = (uint32_t)(Nodes.GetSize() / NodeBytes);
     TransparencyConstants Constants = { .FrameDataSrv = Frame.Index,
-                                        .OitHeadsView = Heads.GetUavIndex(),
-                                        .OitCounterUav = Counters.GetUavIndex(),
+                                        .OitHeadsView = Commands.Write(Heads),
+                                        .OitCounterUav = Commands.Write(Counters),
                                         .OitNodesView = Nodes.GetUavIndex(),
                                         .OitMaxNodes = MaxNodes,
                                         .LightingFrameSrv = Lighting.LightingFrame.Index };
     Commands.BeginGpuTimestamp("OIT");
     Commands.SetPipeline(ClearPipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16, 1, { .storageTextures = { &Heads }, .storageBuffers = { &Counters } });
+    Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16, 1);
     if (Draws.GetCount())
     {
         const hz::GPUBuffer& Indirect = Draws.GetCommands(Draws.GetTransparentList());
-        hz::Dependencies     Dependencies = Draws.GetDependencies(*Frame.Buffer, View, &Indirect);
-        Sampled.Clear();
-        Buffers.Clear();
-        for (const hz::GPUTexture* Texture : Dependencies.sampledTextures)
-        {
-            Sampled.PushBack(Texture);
-        }
-        for (const hz::GPUBuffer* Buffer : Dependencies.buffers)
-        {
-            Buffers.PushBack(Buffer);
-        }
-        if (Lighting.LightingFrame.Buffer != Frame.Buffer)
-        {
-            Buffers.PushBack(Lighting.LightingFrame.Buffer);
-        }
-        if (Lighting.TileLightBitMasks)
-        {
-            Buffers.PushBack(Lighting.TileLightBitMasks);
-        }
-        if (Lighting.LocalLights)
-        {
-            Buffers.PushBack(Lighting.LocalLights);
-            Buffers.PushBack(Lighting.ActiveLocalLights);
-        }
-        const hz::GPUTexture* LightingTextures[] = { Lighting.ShadowMap, Lighting.Environment, Lighting.Irradiance, Lighting.BRDFLut };
-        for (const hz::GPUTexture* Texture : LightingTextures)
-        {
-            if (Texture && Texture->IsValid())
-            {
-                Sampled.PushBack(Texture);
-            }
-        }
-        const hz::GPUTexture* StorageTextures[] = { &Heads };
-        const hz::GPUBuffer*  StorageBuffers[] = { &Counters, &Nodes };
-        Dependencies.sampledTextures = { Sampled.GetData(), Sampled.Size() };
-        Dependencies.buffers = { Buffers.GetData(), Buffers.Size() };
-        Dependencies.storageTextures = StorageTextures;
-        Dependencies.storageBuffers = StorageBuffers;
+        Commands.Read(Frame);
+        Commands.Indirect(Indirect);
+        Commands.Read(Lighting.LightingFrame);
+        Commands.Read({ Lighting.TileLightBitMasks, Lighting.LocalLights, Lighting.ActiveLocalLights });
+        Commands.Write(Heads);
+        Commands.Write({ &Counters, &Nodes });
+        const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
+        Constants.InstancesSrv = Commands.Read(Gpu.instances);
+        Constants.MaterialsSrv = Commands.Read(Gpu.materials);
+        Constants.TexturesSrv = Commands.Read(Gpu.textures);
+        Constants.MaterialSampler = SurfaceSampler.GetIndex();
+        Constants.DrawsSrv = Commands.Read(Draws.GetDrawData());
+        Constants.ShadowMapSrv = Commands.Read(Lighting.ShadowMap);
+        Constants.ShadowComparisonSampler = Lighting.ShadowComparisonSampler ? Lighting.ShadowComparisonSampler->GetIndex() : UINT32_MAX;
+        Constants.EnvironmentSrv = Commands.Read(Lighting.Environment);
+        Constants.IrradianceSrv = Commands.Read(Lighting.Irradiance);
+        Constants.BrdfLutSrv = Commands.Read(Lighting.BRDFLut);
+        Constants.EnvironmentSampler = Lighting.EnvironmentSampler->GetIndex();
         Commands.BeginRendering(
-            { .depthAttachment = { .pTexture = &Depth, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } }, Dependencies);
+            { .depthAttachment = { .pTexture = &Depth, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } });
         Commands.SetViewport(0, 0, (float)Width, (float)Height);
         Commands.SetScissor(0, 0, Width, Height);
         Commands.SetPipeline(GatherPipeline);
-        const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
-        Constants.InstancesSrv = Gpu.instances.GetSrvIndex();
-        Constants.MaterialsSrv = Gpu.materials.GetSrvIndex();
-        Constants.TexturesSrv = Gpu.textures.GetSrvIndex();
-        Constants.MaterialSampler = SurfaceSampler.GetIndex();
-        Constants.DrawsSrv = Draws.GetDrawData().GetSrvIndex();
-        Constants.ShadowMapSrv = Lighting.ShadowMap ? Lighting.ShadowMap->GetSrvIndex() : UINT32_MAX;
-        Constants.ShadowComparisonSampler = Lighting.ShadowComparisonSampler ? Lighting.ShadowComparisonSampler->GetIndex() : UINT32_MAX;
-        Constants.EnvironmentSrv = Lighting.Environment ? Lighting.Environment->GetSrvIndex() : UINT32_MAX;
-        Constants.IrradianceSrv = Lighting.Irradiance ? Lighting.Irradiance->GetSrvIndex() : UINT32_MAX;
-        Constants.BrdfLutSrv = Lighting.BRDFLut ? Lighting.BRDFLut->GetSrvIndex() : UINT32_MAX;
-        Constants.EnvironmentSampler = Lighting.EnvironmentSampler->GetIndex();
         Commands.SetRootConstants(Constants);
         Commands.DrawIndirect(Indirect, 0, Draws.GetCount());
         Commands.EndRendering();
     }
-    Constants.OitHeadsView = Heads.GetSrvIndex();
-    Constants.OitNodesView = Nodes.GetSrvIndex();
-    Constants.OitOpaqueSrv = OpaqueColor.GetSrvIndex();
+    Constants.OitHeadsView = Commands.Read(Heads);
+    Constants.OitNodesView = Commands.Read(Nodes);
+    Constants.OitOpaqueSrv = Commands.Read(OpaqueColor);
     Constants.OitOpacityBoost = OpacityBoost;
     Constants.OitShowHeatmap = ShowHeatmap ? 1u : 0u;
-    Constants.OitOutputUav = Color.GetUavIndex();
+    Constants.OitOutputUav = Commands.Write(Color);
     Constants.OitTime = float(double(GetUSec(true)) * 1e-6);
     Commands.SetPipeline(ResolvePipeline);
     Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Width + 7) / 8, (Height + 7) / 8, 1,
-                      { .sampledTextures = { &Heads, &OpaqueColor },
-                        .storageTextures = { &Color },
-                        .buffers = { &Nodes, Frame.Buffer },
-                        .storageBuffers = { &Counters } });
+    Commands.Read(Frame);
+    Commands.Write(Counters);
+    Commands.Dispatch((Width + 7) / 8, (Height + 7) / 8, 1);
     Commands.EndGpuTimestamp();
 }

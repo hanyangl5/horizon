@@ -24,8 +24,7 @@ public:
     explicit HybridReflections(hz::RenderContext& Context);
     void StoreSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color) { Cmd.CopyTexture(ColorHistory, Color); }
     void Execute(hz::CommandList& Commands, const HybridReflectionView& View, const DeferredGBuffer& GBuffer,
-                 const LightingResources& Light, hz::BufferSrv Draws, const hz::GPUBuffer& Materials, uint32_t Tlas,
-                 const hz::Dependencies& Scene, bool Reset);
+                 const LightingResources& Light, const hz::GPUBuffer& Draws, const hz::GPUBuffer& Materials, uint32_t Tlas, bool Reset);
 
 private:
     void               Resize(uint32_t Width, uint32_t Height);

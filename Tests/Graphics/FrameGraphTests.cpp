@@ -169,3 +169,71 @@ TEST_F(FrameGraphTest, ResizeResolvesViewportSizesAndInvalidatesHistory)
     hz::FinishFrameGraphFrame(Graph);
     EXPECT_FALSE(Graph->Textures[History.Index].HistoryValid);
 }
+
+TEST(FrameGraphLiveTest, BindsReadsAndWritesPerDispatch)
+{
+#if defined(_WINDOWS)
+    hz::RenderContext Context({ .pAppName = "FrameGraphBindings", .enableGpuValidation = true });
+    const char        Source[] = R"(
+        cbuffer RootConstant0 { uint InputSrv, OutputUav; };
+        [numthreads(1, 1, 1)]
+        void CSMain()
+        {
+            RWByteAddressBuffer Output = ResourceDescriptorHeap[OutputUav];
+            uint Value = 41;
+            if (InputSrv != 0xffffffffu)
+            {
+                ByteAddressBuffer Input = ResourceDescriptorHeap[InputSrv];
+                Value = Input.Load(0) + 1;
+            }
+            Output.Store(0, Value);
+        }
+    )";
+    hz::GPUPipeline   Pipeline = Context.CreateComputePipeline(
+        { .shaderDesc = {
+              .stages = { { .stage = SHADER_STAGE_COMP, .pSource = Source, .sourceSize = sizeof(Source) - 1, .pEntryPoint = "CSMain" } },
+              .language = hz::ShaderLanguage::Slang } });
+    ASSERT_TRUE(Pipeline.IsValid());
+    const hz::BufferDesc Desc = { .Size = 4,
+                                  .ElementCount = 1,
+                                  .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                  .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                  .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW | DESCRIPTOR_TYPE_RW_BUFFER_RAW };
+    hz::GPUBuffer        First = Context.CreateBuffer(Desc), Second = Context.CreateBuffer(Desc);
+    hz::GPUBuffer        Readback = Context.CreateBuffer({ .Size = 4,
+                                                           .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
+                                                           .StartState = RESOURCE_STATE_COPY_DEST,
+                                                           .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+    hz::FrameGraph*      Graph = hz::InitFrameGraph(&Context);
+    struct Inputs
+    {
+        const hz::GPUPipeline& Pipeline;
+        const hz::GPUBuffer&   First;
+        const hz::GPUBuffer&   Second;
+    } Data = { Pipeline, First, Second };
+    hz::AddFrameGraphPass(Graph, { .Name = "Write then read",
+                                   .Execute =
+                                       [](const hz::FrameGraphContext& Pass, void* UserData)
+                                   {
+                                       const Inputs& Data = *static_cast<Inputs*>(UserData);
+                                       hz::CommandList& Commands = Pass.Commands;
+                                       Commands.SetPipeline(Data.Pipeline);
+                                       Commands.SetRootConstant({ UINT32_MAX, Commands.Write(Data.First) });
+                                       Commands.Dispatch(1);
+                                       Commands.SetRootConstant({ Commands.Read(Data.First), Commands.Write(Data.Second) });
+                                       Commands.Dispatch(1);
+                                   },
+                                   .UserData = &Data,
+                                   .SideEffects = true });
+    ASSERT_TRUE(hz::ResizeFrameGraph(Graph, 1, 1));
+    hz::CommandList& Commands = Context.AcquireCommandList();
+    hz::ExecuteFrameGraph(Graph, Commands);
+    Commands.Read(Second);
+    Commands.CopyBuffer(Readback, 0, Second, 0, 4);
+    Context.Wait(Context.Submit(Commands));
+    EXPECT_EQ(*static_cast<const uint32_t*>(Readback.Get()->pCpuMappedAddress), 42u);
+    hz::ExitFrameGraph(Graph);
+#else
+    GTEST_SKIP() << "Requires D3D12";
+#endif
+}

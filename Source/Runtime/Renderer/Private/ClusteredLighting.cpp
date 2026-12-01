@@ -147,17 +147,17 @@ void ClusteredLighting::BuildLightTileMasks(hz::CommandList& Commands, const Fra
                                  .Height = Camera.Height,
                                  .LightCount = Indices.Size(),
                                  .LightIndexOffset = ActiveLocalLightCount,
-                                 .LightsSrv = Lights.GetSrvIndex(),
-                                 .ActiveLightsSrv = ActiveLights.GetSrvIndex(),
-                                 .TileMasksUav = TileLightBitMasks.GetUavIndex() };
+                                 .LightsSrv = Commands.Read(Lights),
+                                 .ActiveLightsSrv = Commands.Read(ActiveLights),
+                                 .TileMasksUav = Commands.Write(TileLightBitMasks) };
     const uint32_t  TilesX = (Camera.Width + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
     const uint32_t  TilesY = (Camera.Height + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
     Commands.BeginGpuTimestamp("BuildLightTileMasks");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Bindings);
     // 每个 8×4 线程组覆盖 32 个屏幕 tile；沿 Z 分派灯批次，每个线程为自己的 tile 生成该批灯的掩码。
+
     Commands.Dispatch((TilesX + LIGHT_MASK_GROUP_SIZE_X - 1) / LIGHT_MASK_GROUP_SIZE_X,
-                      (TilesY + LIGHT_MASK_GROUP_SIZE_Y - 1) / LIGHT_MASK_GROUP_SIZE_Y, LightBatchCount(Indices.Size()),
-                      { .buffers = { &Lights, &ActiveLights }, .storageBuffers = { &TileLightBitMasks } });
+                      (TilesY + LIGHT_MASK_GROUP_SIZE_Y - 1) / LIGHT_MASK_GROUP_SIZE_Y, LightBatchCount(Indices.Size()));
     Commands.EndGpuTimestamp();
 }

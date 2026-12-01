@@ -112,24 +112,24 @@ void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, co
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ShadowMap::Execute");
     Commands.BeginGpuTimestamp("Shadow Map");
+    Commands.Indirect(Draws.GetCommands(Draws.GetShadowCasterList()));
     Commands.BeginRendering({ .depthAttachment = { .pTexture = &Depth,
                                                    .loadAction = LOAD_ACTION_CLEAR,
                                                    .storeAction = STORE_ACTION_STORE,
-                                                   .ClearValue = { .Depth = 1 } } },
-                            Draws.GetDependencies(*ShadowCamera.Buffer, View, &Draws.GetCommands(Draws.GetShadowCasterList())));
+                                                   .ClearValue = { .Depth = 1 } } });
     Commands.SetPipeline(Pipeline);
     Commands.SetViewport(0, 0, (float)Resolution, (float)Resolution);
     Commands.SetScissor(0, 0, Resolution, Resolution);
     const hz::GpuSceneBuffers&   Gpu = View.GpuScene.GetBuffers();
     const ShadowBindingConstants Binding = {
-        .FrameDataSrv = ShadowCamera.Index,
-        .InstancesSrv = Gpu.instances.IsValid() ? Gpu.instances.GetSrvIndex() : UINT32_MAX,
-        .MaterialsSrv = Gpu.materials.IsValid() ? Gpu.materials.GetSrvIndex() : UINT32_MAX,
-        .TexturesSrv = Gpu.textures.IsValid() ? Gpu.textures.GetSrvIndex() : UINT32_MAX,
+        .FrameDataSrv = Commands.Read(ShadowCamera),
+        .InstancesSrv = Commands.Read(Gpu.instances),
+        .MaterialsSrv = Commands.Read(Gpu.materials),
+        .TexturesSrv = Commands.Read(Gpu.textures),
         .MaterialSampler = AlphaMaskSampler.GetIndex(),
     };
     Commands.SetRootConstants(Binding);
-    Commands.SetRootConstant({ Draws.GetDrawData().GetSrvIndex() }, GeometryDrawSlot);
+    Commands.SetRootConstant({ Commands.Read(Draws.GetDrawData()) }, GeometryDrawSlot);
     if (Draws.GetCount())
     {
         Commands.DrawIndirect(Draws.GetCommands(Draws.GetShadowCasterList()), 0, Draws.GetCount());

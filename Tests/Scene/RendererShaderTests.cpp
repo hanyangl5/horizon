@@ -69,7 +69,8 @@ TEST_F(SlangCacheTest, SlangCacheTracksNestedIncludes)
         hz::CommandList& commands = context.AcquireCommandList();
         commands.SetPipeline(pipeline);
         commands.SetRootConstant({ output.GetUavIndex() });
-        commands.Dispatch(1, 1, 1, { .storageBuffers = { &output } });
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 0, output, 0, 4);
         context.Wait(context.Submit(commands));
         EXPECT_EQ(*static_cast<const uint32_t*>(readback.Get()->pCpuMappedAddress), expected);
@@ -168,12 +169,13 @@ TEST_F(SceneAssetLoaderTest, RendererMotionUsesPerspectiveCorrectSubmittedTransf
                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     ASSERT_TRUE(reader.IsValid() && sampler.IsValid());
     hz::CommandList& commands = context.AcquireCommandList();
+    commands.Read({ &frame, &instances, &materials, &vertices, &normal, &uv });
     commands.BeginRendering({ .colorAttachments = {
         { .pTexture = &targets[0], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
         { .pTexture = &targets[1], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
         { .pTexture = &targets[2], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
         { .pTexture = &targets[3], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
-    } }, { .buffers = { &frame, &instances, &materials, &vertices, &normal, &uv } });
+    } });
     commands.SetViewport(0, 0, 64, 64);
     commands.SetScissor(0, 0, 64, 64);
     commands.SetPipeline(pipeline);
@@ -183,7 +185,9 @@ TEST_F(SceneAssetLoaderTest, RendererMotionUsesPerspectiveCorrectSubmittedTransf
     commands.EndRendering();
     commands.SetPipeline(reader);
     commands.SetRootConstant({ targets[3].GetSrvIndex(), output.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &targets[3] }, .storageBuffers = { &output } });
+    commands.Read(targets[3]);
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, 16);
     context.Wait(context.Submit(commands));
     const uint32_t* pixel = (const uint32_t*)readback.Get()->pCpuMappedAddress;
@@ -301,9 +305,9 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
             commands.SetPipeline(pipeline);
             commands.SetRootConstant({ frame.GetSrvIndex(), drawBuffer.GetSrvIndex(), instanceBuffer.GetSrvIndex(),
                                        materialBuffer.GetSrvIndex(), filterBuffer.GetSrvIndex(), ListCount, 5, culling ? 1u : 0u });
-            commands.Dispatch(1, 1, 1,
-                              { .buffers = { &frame, &drawBuffer, &instanceBuffer, &materialBuffer, &filterBuffer },
-                                .storageBuffers = { &outputs[0], &outputs[1], &outputs[2], &outputs[3] } });
+            commands.Read({ &frame, &drawBuffer, &instanceBuffer, &materialBuffer, &filterBuffer });
+            commands.Write({ &outputs[0], &outputs[1], &outputs[2], &outputs[3] });
+            commands.Dispatch(1, 1, 1);
             for (uint32_t i = 0; i < ListCount; ++i)
             {
                 commands.CopyBuffer(readback, i * 100, outputs[i], 0, 100);
@@ -486,10 +490,9 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
                     }
                 }
             }
-            const hz::Dependencies sceneDependencies = draws.GetDependencies(frame, view);
             commands.SetPipeline(trace);
-            commands.SetRootConstant({ rayScene.GetSceneTLAS().GetSrvIndex(), output.GetUavIndex() });
-            commands.Dispatch(1, 1, 1, { .storageBuffers = { &output }, .pShared = &sceneDependencies });
+            commands.SetRootConstant({ commands.Read(rayScene.GetSceneTLAS()), commands.Write(output) });
+            commands.Dispatch(1, 1, 1);
             commands.CopyBuffer(readback, 0, output, 0, 16);
             commands.CopyBuffer(readback, 16, draws.GetCommands(draws.GetOpaqueList()), 0, prepared.Count * 20);
         }
@@ -649,12 +652,13 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
                                                        .StartState = RESOURCE_STATE_COPY_DEST,
                                                        .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     hz::CommandList& commands = context.AcquireCommandList();
+    commands.Read({ &frame, &instanceBuffer, &materialBuffer, &vertices, &normal, &uv, &draws, &mesh->GetIndexBuffer() });
     commands.BeginRendering({ .colorAttachments = {
         { .pTexture = &targets[0], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
         { .pTexture = &targets[1], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
         { .pTexture = &targets[2], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
         { .pTexture = &targets[3], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
-    } }, { .buffers = { &frame, &instanceBuffer, &materialBuffer, &vertices, &normal, &uv, &draws, &mesh->GetIndexBuffer() } });
+    } });
     commands.SetViewport(0, 0, 64, 64);
     commands.SetScissor(0, 0, 64, 64);
     commands.SetPipeline(pipeline);
@@ -670,7 +674,9 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     commands.EndRendering();
     commands.SetPipeline(reader);
     commands.SetRootConstant({ targets[2].GetSrvIndex(), output.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &targets[2] }, .storageBuffers = { &output } });
+    commands.Read(targets[2]);
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, 32);
     context.Wait(context.Submit(commands));
     const uint32_t* pixels = (const uint32_t*)readback.Get()->pCpuMappedAddress;
@@ -741,11 +747,11 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
         const hz::GPUBuffer& surfaces = i == 3 ? cutout : materialBuffer;
         constants[4] = objects.GetSrvIndex();
         constants[5] = surfaces.GetSrvIndex();
+        picks.Read({ &frame, &objects, &surfaces, &vertices, &normal, &uv, &draws, &mesh->GetIndexBuffer() });
+        picks.Indirect(indirect);
         picks.BeginRendering(
             { .colorAttachments = { { .pTexture = &ids, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } },
-              .depthAttachment = { .pTexture = &pickDepth, .loadAction = LOAD_ACTION_CLEAR, .ClearValue = { .Depth = 1.0f } } },
-            { .buffers = { &frame, &objects, &surfaces, &vertices, &normal, &uv, &draws, &mesh->GetIndexBuffer() },
-              .indirectBuffers = { &indirect } });
+              .depthAttachment = { .pTexture = &pickDepth, .loadAction = LOAD_ACTION_CLEAR, .ClearValue = { .Depth = 1.0f } } });
         picks.SetViewport(-float(x[i] & ~7u), -32, 64, 64);
         picks.SetScissor(0, 0, 8, 8);
         picks.SetPipeline(pick);
@@ -754,7 +760,9 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
         picks.EndRendering();
         picks.SetPipeline(readPick);
         picks.SetRootConstant({ ids.GetSrvIndex(), result.GetUavIndex(), x[i] & 7u, 0 });
-        picks.Dispatch(1, 1, 1, { .sampledTextures = { &ids }, .storageBuffers = { &result } });
+        picks.Read(ids);
+        picks.Write(result);
+        picks.Dispatch(1, 1, 1);
         picks.CopyBuffer(readback, i * 8, result, 0, 8);
     }
     context.Wait(context.Submit(picks));
@@ -779,10 +787,11 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     for (float depthValue : { 1.0f, 0.0f })
     {
         hz::CommandList& maskCommands = context.AcquireCommandList();
+        maskCommands.Read({ &frame, &instanceBuffer, &materialBuffer, &vertices, &normal, &uv, &draws, &mesh->GetIndexBuffer() });
+        maskCommands.Indirect(indirect);
         maskCommands.BeginRendering(
             { .colorAttachments = { { .pTexture = &mask, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } },
-              .depthAttachment = { .pTexture = &depth, .loadAction = LOAD_ACTION_CLEAR, .ClearValue = { .Depth = depthValue } } },
-            { .buffers = { &frame, &instanceBuffer, &materialBuffer, &vertices, &normal, &uv, &draws, &mesh->GetIndexBuffer() }, .indirectBuffers = { &indirect } });
+              .depthAttachment = { .pTexture = &depth, .loadAction = LOAD_ACTION_CLEAR, .ClearValue = { .Depth = depthValue } } });
         maskCommands.SetViewport(0, 0, 64, 64);
         maskCommands.SetScissor(0, 0, 64, 64);
         maskCommands.SetPipeline(maskPipeline);
@@ -791,7 +800,9 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
         maskCommands.EndRendering();
         maskCommands.SetPipeline(reader);
         maskCommands.SetRootConstant({ mask.GetSrvIndex(), output.GetUavIndex() });
-        maskCommands.Dispatch(1, 1, 1, { .sampledTextures = { &mask }, .storageBuffers = { &output } });
+        maskCommands.Read(mask);
+        maskCommands.Write(output);
+        maskCommands.Dispatch(1, 1, 1);
         maskCommands.CopyBuffer(readback, 0, output, 0, 32);
         context.Wait(context.Submit(maskCommands));
         EXPECT_EQ(pixels[0], 0u);
@@ -981,10 +992,12 @@ TEST_F(SceneAssetLoaderTest, TracesDxrHitsAndMissesAndUpdatesTopLevelInstances)
         }
         commands.SetPipeline(pipeline);
         commands.SetRootConstant({ top.GetSrvIndex(), output.GetUavIndex() });
-        commands.TraceRays(pipeline, 2, 1, 1, { .storageBuffers = { &output } });
+        commands.Write(output);
+        commands.TraceRays(pipeline, 2, 1, 1);
         commands.SetPipeline(increment);
         commands.SetRootConstant({ output.GetUavIndex() });
-        commands.Dispatch(1, 1, 1, { .storageBuffers = { &output } });
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, pass * 8, output, 0, 8);
         if (pass == 4)
         {
@@ -1223,13 +1236,15 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
         constants.tlas = test.opaque ? opaqueTop.GetSrvIndex() : test.background ? maskedTop.GetSrvIndex() : maskedOnly.GetSrvIndex();
         commands.SetPipeline(reflection);
         commands.SetRootConstant({ reinterpret_cast<const uint32_t*>(&constants), sizeof(constants) / 4 });
-        commands.TraceRays(reflection, 1, 1, 1,
-                           { .sampledTextures = { &normal, &Depth, &alpha },
-                             .storageTextures = { &result },
-                             .buffers = { &frame, &light, &drawBuffer, &materialBuffer, &textureBuffer, &vertices, &indexBuffer, &indexBuffer32, &uv } });
+        commands.Read({ &normal, &Depth, &alpha });
+        commands.Write(result);
+        commands.Read({ &frame, &light, &drawBuffer, &materialBuffer, &textureBuffer, &vertices, &indexBuffer, &indexBuffer32, &uv });
+        commands.TraceRays(reflection, 1, 1, 1);
         commands.SetPipeline(reader);
         commands.SetRootConstant({ result.GetSrvIndex(), output.GetUavIndex(), 0 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &result }, .storageBuffers = { &output } });
+        commands.Read(result);
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 0, output, 0, 16);
         context.Wait(context.Submit(commands));
         const float* values = (const float*)readback.Get()->pCpuMappedAddress;
@@ -1265,12 +1280,15 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
         lit.EndRendering();
         lit.SetPipeline(reflection);
         lit.SetRootConstant({ reinterpret_cast<const uint32_t*>(&constants), sizeof(constants) / 4 });
-        lit.TraceRays(reflection, 1, 1, 1,
-                      { .sampledTextures = { &normal, &Depth }, .storageTextures = { &result },
-                        .buffers = { &frame, &light, &drawBuffer, &materialBuffer, &vertices, &indexBuffer32, &uv } });
+        lit.Read({ &normal, &Depth });
+        lit.Write(result);
+        lit.Read({ &frame, &light, &drawBuffer, &materialBuffer, &vertices, &indexBuffer32, &uv });
+        lit.TraceRays(reflection, 1, 1, 1);
         lit.SetPipeline(reader);
         lit.SetRootConstant({ result.GetSrvIndex(), output.GetUavIndex(), 0 });
-        lit.Dispatch(1, 1, 1, { .sampledTextures = { &result }, .storageBuffers = { &output } });
+        lit.Read(result);
+        lit.Write(output);
+        lit.Dispatch(1, 1, 1);
         lit.CopyBuffer(readback, 0, output, 0, 16);
         context.Wait(context.Submit(lit));
         const float* litColor = (const float*)readback.Get()->pCpuMappedAddress;
@@ -1302,14 +1320,16 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     bounce.EndRendering();
     bounce.SetPipeline(reflection);
     bounce.SetRootConstants(constants);
+    bounce.Read({ &normal, &Depth });
+    bounce.Write(result);
+    bounce.Read({ &frame, &light, &drawBuffer, &materialBuffer, &vertices, &indexBuffer32, &uv, &offscreenBuffer, &active });
     bounce.TraceRays(
-        reflection, 1, 1, 1,
-        { .sampledTextures = { &normal, &Depth },
-          .storageTextures = { &result },
-          .buffers = { &frame, &light, &drawBuffer, &materialBuffer, &vertices, &indexBuffer32, &uv, &offscreenBuffer, &active } });
+        reflection, 1, 1, 1);
     bounce.SetPipeline(reader);
     bounce.SetRootConstant({ result.GetSrvIndex(), output.GetUavIndex(), 0 });
-    bounce.Dispatch(1, 1, 1, { .sampledTextures = { &result }, .storageBuffers = { &output } });
+    bounce.Read(result);
+    bounce.Write(output);
+    bounce.Dispatch(1, 1, 1);
     bounce.CopyBuffer(readback, 0, output, 0, 16);
     context.Wait(context.Submit(bounce));
     const float* reflected = (const float*)readback.Get()->pCpuMappedAddress;
@@ -1490,13 +1510,15 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
         constants.TlasSrv = scenario ? maskedTop.GetSrvIndex() : opaqueTop.GetSrvIndex();
         commands.SetPipeline(shadow);
         commands.SetRootConstant({ reinterpret_cast<const uint32_t*>(&constants), sizeof(constants) / 4 });
-        commands.Dispatch(1, 1, 1,
-                          { .sampledTextures = { &normal, &Depth, &noise, &alpha },
-                            .storageTextures = { &result },
-                            .buffers = { &frame, &light, &drawBuffer, &materialBuffer, &textureBuffer, &vertices, &indexBuffer, &uv } });
+        commands.Read({ &normal, &Depth, &noise, &alpha });
+        commands.Write(result);
+        commands.Read({ &frame, &light, &drawBuffer, &materialBuffer, &textureBuffer, &vertices, &indexBuffer, &uv });
+        commands.Dispatch(1, 1, 1);
         commands.SetPipeline(reader);
         commands.SetRootConstant({ result.GetSrvIndex(), output.GetUavIndex(), 0 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &result }, .storageBuffers = { &output } });
+        commands.Read(result);
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 0, output, 0, 16);
         context.Wait(context.Submit(commands));
         const float* values = (const float*)readback.Get()->pCpuMappedAddress;
@@ -1544,14 +1566,14 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
                                                           .ClearValue = { .a = scenario == 2 ? 0.75f : 0.25f } } } });
         commands.EndRendering();
         commands.SetPipeline(raster);
+        commands.Read(alpha);
+        commands.Read({ &frame, &instanceBuffer, &materialBuffer, &textureBuffer, &drawBuffer, &vertices, &indexBuffer, &uv });
+        commands.Indirect(indirect);
         commands.BeginRendering(
             { .depthAttachment = { .pTexture = &shadowDepth,
                                    .loadAction = LOAD_ACTION_CLEAR,
                                    .storeAction = STORE_ACTION_STORE,
-                                   .ClearValue = { .Depth = 1 } } },
-            { .sampledTextures = { &alpha },
-              .buffers = { &frame, &instanceBuffer, &materialBuffer, &textureBuffer, &drawBuffer, &vertices, &indexBuffer, &uv },
-              .indirectBuffers = { &indirect } });
+                                   .ClearValue = { .Depth = 1 } } });
         commands.SetViewport(0, 0, 1, 1);
         commands.SetScissor(0, 0, 1, 1);
         commands.SetRootConstant({ 0, 0, 0, frame.GetSrvIndex(), instanceBuffer.GetSrvIndex(), materialBuffer.GetSrvIndex(),
@@ -1561,7 +1583,9 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
         commands.EndRendering();
         commands.SetPipeline(reader);
         commands.SetRootConstant({ shadowDepth.GetSrvIndex(), output.GetUavIndex(), 0 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &shadowDepth }, .storageBuffers = { &output } });
+        commands.Read(shadowDepth);
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 0, output, 0, 16);
         context.Wait(context.Submit(commands));
         const float* values = (const float*)readback.Get()->pCpuMappedAddress;
@@ -1728,16 +1752,18 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
         }
         commands.SetPipeline(Clear);
         commands.SetRootConstant(constants);
-        commands.Dispatch(1, 1, 1, { .storageTextures = { &heads }, .storageBuffers = { &counters } });
+        commands.Write(heads);
+        commands.Write(counters);
+        commands.Dispatch(1, 1, 1);
+        commands.Write(heads);
+        commands.Read({ &frame, &surfaceLighting, &instanceBuffer, &materialBuffer, &vertices, &normal, &uv,
+                           &glassBuffer, &glassIds, &uploadArena.GetBuffer(), &masks });
+        commands.Write({ &counters, &nodes });
         commands.BeginRendering(
             { .depthAttachment = { .pTexture = &Depth,
                                    .loadAction = LOAD_ACTION_CLEAR,
                                    .storeAction = STORE_ACTION_STORE,
-                                   .ClearValue = { .Depth = scenario == 2 ? 0.5f : 1.0f } } },
-            { .storageTextures = { &heads },
-              .buffers = { &frame, &surfaceLighting, &instanceBuffer, &materialBuffer, &vertices, &normal, &uv,
-                           &glassBuffer, &glassIds, &uploadArena.GetBuffer(), &masks },
-              .storageBuffers = { &counters, &nodes } });
+                                   .ClearValue = { .Depth = scenario == 2 ? 0.5f : 1.0f } } });
         commands.SetViewport(0, 0, 8, 8);
         commands.SetScissor(0, 0, 8, 8);
         commands.SetPipeline(gather);
@@ -1755,14 +1781,16 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
         constants[26] = result.GetUavIndex();
         commands.SetPipeline(resolve);
         commands.SetRootConstant(constants);
-        commands.Dispatch(1, 1, 1,
-                          { .sampledTextures = { &heads, &opaque },
-                            .storageTextures = { &result },
-                            .buffers = { &nodes },
-                            .storageBuffers = { &counters } });
+        commands.Read({ &heads, &opaque });
+        commands.Write(result);
+        commands.Read(nodes);
+        commands.Write(counters);
+        commands.Dispatch(1, 1, 1);
         commands.SetPipeline(reader);
         commands.SetRootConstant({ result.GetSrvIndex(), pixels.GetUavIndex(), 0 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &result }, .storageBuffers = { &pixels } });
+        commands.Read(result);
+        commands.Write(pixels);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 0, pixels, 0, 64 * 16);
         commands.CopyBuffer(readback, 64 * 16, counters, 0, 16);
         context.Wait(context.Submit(commands));
@@ -1998,8 +2026,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     {
         commands.SetPipeline(reader);
         commands.SetRootConstant({ texture.GetSrvIndex(), output.GetUavIndex(), offset });
-        commands.Dispatch((texture.GetWidth() + 7) / 8, (texture.GetHeight() + 7) / 8, 1,
-                          { .sampledTextures = { &texture }, .storageBuffers = { &output } });
+        commands.Read(texture);
+        commands.Write(output);
+        commands.Dispatch((texture.GetWidth() + 7) / 8, (texture.GetHeight() + 7) / 8, 1);
     };
     struct ToneConstants
     {
@@ -2011,9 +2040,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     } toneConstants = { source.GetSrvIndex(), average.GetSrvIndex(), black.GetSrvIndex(), sampler.GetIndex(), 0 };
     for (uint32_t mode = 0; mode < 4; ++mode)
     {
+        commands.Read({ &source, &average, &black });
         commands.BeginRendering(
-            { .colorAttachments = { { .pTexture = &mapped, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-            { .sampledTextures = { &source, &average, &black } });
+            { .colorAttachments = { { .pTexture = &mapped, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
         commands.SetViewport(0, 0, 1, 1);
         commands.SetScissor(0, 0, 1, 1);
         commands.SetPipeline(tone);
@@ -2026,11 +2055,12 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     hz::GPUTexture selection = image(6, 1, scalar), outlined = image(6, 1, rgba);
     commands.SetPipeline(seedSelection);
     commands.SetRootConstant({ selection.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .storageTextures = { &selection } });
+    commands.Write(selection);
+    commands.Dispatch(1, 1, 1);
     Clear(outlined, 1.2f);
+    commands.Read(selection);
     commands.BeginRendering(
-        { .colorAttachments = { { .pTexture = &outlined, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } } },
-        { .sampledTextures = { &selection } });
+        { .colorAttachments = { { .pTexture = &outlined, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } } });
     commands.SetViewport(0, 0, 6, 1);
     commands.SetScissor(0, 0, 6, 1);
     commands.SetPipeline(outline);
@@ -2075,11 +2105,11 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         peakConstants[0] = camera.GetSrvIndex();
         peakConstants[1] = lighting.GetSrvIndex();
         commands.SetPipeline(deferred);
+        commands.Read({ &black, &average, &peakNormal, &peakBase });
+        commands.Read({ &camera, &lighting, &lightList, &activeLightList, &uploadArena.GetBuffer(),
+                           &masks });
         commands.BeginRendering(
-            { .colorAttachments = { { .pTexture = &packedLighting, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-            { .sampledTextures = { &black, &average, &peakNormal, &peakBase },
-              .buffers = { &camera, &lighting, &lightList, &activeLightList, &uploadArena.GetBuffer(),
-                           &masks } });
+            { .colorAttachments = { { .pTexture = &packedLighting, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
         commands.SetViewport(0, 0, 1, 1);
         commands.SetScissor(0, 0, 1, 1);
         commands.SetRootConstant(peakConstants);
@@ -2091,26 +2121,29 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     {
         commands.SetPipeline(histogramPipeline);
         commands.SetRootConstant({ input.GetSrvIndex(), histogram.GetUavIndex(), std::bit_cast<uint32_t>(1024.0f) });
-        commands.Dispatch(histogram.GetHeight(), 1, 1, { .sampledTextures = { &input }, .storageTextures = { &histogram } });
+        commands.Read(input);
+        commands.Write(histogram);
+        commands.Dispatch(histogram.GetHeight(), 1, 1);
     };
     const hz::GPUBuffer exposureScale = context.CreateBuffer({ .Size = sizeof(float), .ElementCount = 1, .StructStride = sizeof(float),
         .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY, .StartState = RESOURCE_STATE_UNORDERED_ACCESS, .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
     const auto adaptExposure = [&](bool historyValid, float seconds, uint32_t offset)
     {
-        hz::DependencyList dependencies;
-        const uint32_t bindings[] = { dependencies.Sample(&histogram), dependencies.Store(&adapted),
-                                      dependencies.Sample(historyValid ? &previous : nullptr), std::bit_cast<uint32_t>(seconds),
-                                      dependencies.Write(exposureScale), std::bit_cast<uint32_t>(2.0f) };
+
+        const uint32_t bindings[] = { commands.Read(&histogram), commands.Write(&adapted),
+                                      commands.Read(historyValid ? &previous : nullptr), std::bit_cast<uint32_t>(seconds),
+                                      commands.Write(exposureScale), std::bit_cast<uint32_t>(2.0f) };
         commands.SetPipeline(adapt);
         commands.SetRootConstant(bindings);
-        commands.Dispatch(1, 1, 1, dependencies.Get());
+        commands.Dispatch(1, 1, 1);
         read(adapted, offset);
     };
     buildHistogram(black);
     adaptExposure(false, 0.0f, 8);
     commands.SetPipeline(seedHistogramInput);
     commands.SetRootConstant({ histogramInput.GetUavIndex() });
-    commands.Dispatch(9, 1, 1, { .storageTextures = { &histogramInput } });
+    commands.Write(histogramInput);
+    commands.Dispatch(9, 1, 1);
     buildHistogram(histogramInput);
     adaptExposure(false, 0.0f, 12);
     Clear(previous, 128.0f);
@@ -2136,11 +2169,15 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                average.GetSrvIndex(), 0, 0, 1 };
     commands.SetPipeline(downsample);
     commands.SetRootConstant({ (const uint32_t*)&boxConstants, sizeof(boxConstants) / 4 });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &impulse, &average }, .storageTextures = { &bloomSmall } });
+    commands.Read({ &impulse, &average });
+    commands.Write(bloomSmall);
+    commands.Dispatch(1, 1, 1);
     const UpsampleConstants tentConstants = { bloomWide.GetSrvIndex(), bloomSmall.GetSrvIndex(), blurred.GetUavIndex(), sampler.GetIndex() };
     commands.SetPipeline(upsample);
     commands.SetRootConstant({ (const uint32_t*)&tentConstants, sizeof(tentConstants) / 4 });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &bloomWide, &bloomSmall }, .storageTextures = { &blurred } });
+    commands.Read({ &bloomWide, &bloomSmall });
+    commands.Write(blurred);
+    commands.Dispatch(1, 1, 1);
     read(blurred, 16);
     // Real output shader: retain the HDR shoulder for gray 1.2 above paper white.
     toneConstants.mode = 0;
@@ -2150,9 +2187,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     {
         toneConstants.outputMode = mode;
         commands.SetPipeline(tone);
+        commands.Read({ &source, &average, &black });
         commands.BeginRendering(
-            { .colorAttachments = { { .pTexture = &mapped, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
-            { .sampledTextures = { &source, &average, &black } });
+            { .colorAttachments = { { .pTexture = &mapped, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
         commands.SetViewport(0, 0, 1, 1);
         commands.SetScissor(0, 0, 1, 1);
         commands.SetRootConstant({ reinterpret_cast<const uint32_t*>(&toneConstants), sizeof(toneConstants) / 4 });
@@ -2165,12 +2202,15 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     {
         commands.SetPipeline(movingPeak);
         commands.SetRootConstant({ peakSource.GetUavIndex(), x });
-        commands.Dispatch(1, 1, 1, { .storageTextures = { &peakSource } });
+        commands.Write(peakSource);
+        commands.Dispatch(1, 1, 1);
         const DownsampleConstants movingConstants = { peakSource.GetSrvIndex(), peakBright.GetUavIndex(), sampler.GetIndex(),
                                                       average.GetSrvIndex(), 1, 1, x == 2 ? 2.0f : 1.0f };
         commands.SetPipeline(downsample);
         commands.SetRootConstant({ (const uint32_t*)&movingConstants, sizeof(movingConstants) / 4 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakSource, &average }, .storageTextures = { &peakBright } });
+        commands.Read({ &peakSource, &average });
+        commands.Write(peakBright);
+        commands.Dispatch(1, 1, 1);
         read(peakBright, x == 2 ? 185 : 180 + x);
     }
     // Two wide levels would already saturate R11G11B10 if accumulated before exposure.
@@ -2179,17 +2219,23 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                          1, 0, 1.0f / 1024.0f };
     commands.SetPipeline(downsample);
     commands.SetRootConstants(bright);
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakSource, &average }, .storageTextures = { &peakBright } });
+    commands.Read({ &peakSource, &average });
+    commands.Write(peakBright);
+    commands.Dispatch(1, 1, 1);
     const hz::GPUTexture combined = image(1, 1, PostEffects::BloomFormat);
     commands.SetPipeline(upsample);
     commands.SetRootConstant({ peakBright.GetSrvIndex(), peakBright.GetSrvIndex(), combined.GetUavIndex(), sampler.GetIndex() });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakBright }, .storageTextures = { &combined } });
+    commands.Read(peakBright);
+    commands.Write(combined);
+    commands.Dispatch(1, 1, 1);
     read(combined, 189);
     Clear(peakSource, 1000000.0f);
     const DownsampleConstants overflow = { peakSource.GetSrvIndex(), peakBright.GetUavIndex(), sampler.GetIndex(), average.GetSrvIndex(), 0, 0, 1 };
     commands.SetPipeline(downsample);
     commands.SetRootConstants(overflow);
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakSource, &average }, .storageTextures = { &peakBright } });
+    commands.Read({ &peakSource, &average });
+    commands.Write(peakBright);
+    commands.Dispatch(1, 1, 1);
     read(peakBright, 187);
 
     commands.CopyBuffer(readback, 0, output, 0, 256 * 16);
@@ -2404,13 +2450,13 @@ TEST_F(SceneAssetLoaderTest, RendererMaskUsesReferenceDitherAndDistanceCutoffWhi
                                                           .ClearValue = { .r = 1, .g = 1, .b = 1, .a = scenario.alpha } } } });
         commands.EndRendering();
         commands.SetPipeline(geometry);
+        commands.Read({ &alpha, &normalMap });
+        commands.Read({ &frame, &instances, &materials, &textures, &vertices, &normal, &uv });
         commands.BeginRendering(
             { .colorAttachments = { { .pTexture = &targets[0], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
                                     { .pTexture = &targets[1], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
                                     { .pTexture = &targets[2], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE },
-                                    { .pTexture = &targets[3], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } } },
-            { .sampledTextures = { &alpha, &normalMap },
-              .buffers = { &frame, &instances, &materials, &textures, &vertices, &normal, &uv } });
+                                    { .pTexture = &targets[3], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } } });
         commands.SetViewport(0, 0, 4, 4);
         commands.SetScissor(0, 0, 4, 4);
         uint32_t constants[27] = {};
@@ -2427,10 +2473,14 @@ TEST_F(SceneAssetLoaderTest, RendererMaskUsesReferenceDitherAndDistanceCutoffWhi
         commands.EndRendering();
         commands.SetPipeline(reader);
         commands.SetRootConstant({ targets[2].GetSrvIndex(), output.GetUavIndex(), 0 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &targets[2] }, .storageBuffers = { &output } });
+        commands.Read(targets[2]);
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 0, output, 0, 16 * 16);
         commands.SetRootConstant({ targets[1].GetSrvIndex(), output.GetUavIndex(), 0 });
-        commands.Dispatch(1, 1, 1, { .sampledTextures = { &targets[1] }, .storageBuffers = { &output } });
+        commands.Read(targets[1]);
+        commands.Write(output);
+        commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, 16 * 16, output, 0, 16 * 16);
         context.Wait(context.Submit(commands));
         const float* pixels = (const float*)readback.Get()->pCpuMappedAddress;
@@ -2557,29 +2607,39 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
     hz::CommandList& commands = context.AcquireCommandList();
     commands.SetPipeline(seed);
     commands.SetRootConstant({ color.GetUavIndex(), depth.GetUavIndex(), motion.GetUavIndex(), history.GetUavIndex(), normals.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .storageTextures = { &color, &depth, &motion, &history, &normals } });
+    commands.Write({ &color, &depth, &motion, &history, &normals });
+    commands.Dispatch(1, 1, 1);
     commands.SetPipeline(temporal);
     commands.SetRootConstant({ color.GetSrvIndex(), UINT32_MAX, depth.GetSrvIndex(), motion.GetSrvIndex(), frameBuffer.GetSrvIndex(),
                                history.GetSrvIndex(), resolved.GetUavIndex(), sampler.GetIndex(), 0, 0, 0, 0 });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &color, &depth, &motion, &history },
-                                 .storageTextures = { &resolved },
-                                 .buffers = { &frameBuffer } });
+    commands.Read({ &color, &depth, &motion, &history });
+    commands.Write(resolved);
+    commands.Read(frameBuffer);
+    commands.Dispatch(1, 1, 1);
     commands.SetPipeline(horizon);
     commands.SetRootConstant({ frameBuffer.GetSrvIndex(), depth.GetSrvIndex(), normals.GetSrvIndex(), UINT32_MAX, halfAO.GetUavIndex(),
                                std::bit_cast<uint32_t>(2.0f) });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &depth, &normals }, .storageTextures = { &halfAO }, .buffers = { &frameBuffer } });
+    commands.Read({ &depth, &normals });
+    commands.Write(halfAO);
+    commands.Read(frameBuffer);
+    commands.Dispatch(1, 1, 1);
     commands.SetPipeline(upsample);
     commands.SetRootConstant({ UINT32_MAX, depth.GetSrvIndex(), normals.GetSrvIndex(), halfAO.GetSrvIndex(), ao.GetUavIndex(), 0 });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &depth, &normals, &halfAO }, .storageTextures = { &ao } });
+    commands.Read({ &depth, &normals, &halfAO });
+    commands.Write(ao);
+    commands.Dispatch(1, 1, 1);
     commands.SetPipeline(denoise);
     commands.SetRootConstant({ frameBuffer.GetSrvIndex(), resolved.GetSrvIndex(), UINT32_MAX, depth.GetSrvIndex(), UINT32_MAX,
                                normals.GetSrvIndex(), history.GetUavIndex(), 0, 0, 0, std::bit_cast<uint32_t>(0.01f), 0, UINT32_MAX });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &resolved, &depth, &normals },
-                                 .storageTextures = { &history },
-                                 .buffers = { &frameBuffer } });
+    commands.Read({ &resolved, &depth, &normals });
+    commands.Write(history);
+    commands.Read(frameBuffer);
+    commands.Dispatch(1, 1, 1);
     commands.SetPipeline(read);
     commands.SetRootConstant({ resolved.GetSrvIndex(), ao.GetSrvIndex(), output.GetUavIndex(), history.GetSrvIndex() });
-    commands.Dispatch(1, 1, 1, { .sampledTextures = { &resolved, &ao, &history }, .storageBuffers = { &output } });
+    commands.Read({ &resolved, &ao, &history });
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, 48);
     context.Wait(context.Submit(commands));
     const float* values = (const float*)readback.Get()->pCpuMappedAddress;
@@ -2687,8 +2747,9 @@ TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
                                                   Probe& probe = *static_cast<Probe*>(user);
                                                   cmd.SetPipeline(probe.Pipeline);
                                                   cmd.SetRootConstant({ frame.Index, probe.Results.GetUavIndex() });
-                                                  cmd.Dispatch(1, 1, 1,
-                                                               { .buffers = { frame.Buffer }, .storageBuffers = { &probe.Results } });
+                                                  cmd.Read(frame);
+                                                  cmd.Write(probe.Results);
+                                                  cmd.Dispatch(1, 1, 1);
                                               } };
         const hz::GPUBuffer readback = context.CreateBuffer({ .Size = 12,
                                                               .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,

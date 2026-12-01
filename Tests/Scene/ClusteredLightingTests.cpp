@@ -30,7 +30,8 @@ TEST_F(SceneAssetLoaderTest, LocalLightSourceRadiusBroadensSpecularAndPreservesD
     hz::CommandList& commands = context.AcquireCommandList();
     commands.SetPipeline(pipeline);
     commands.SetRootConstant({ 0, output.GetUavIndex() });
-    commands.Dispatch(1, 1, 1, { .storageBuffers = { &output } });
+    commands.Write(output);
+    commands.Dispatch(1, 1, 1);
     commands.CopyBuffer(readback, 0, output, 0, sizeof(Vector4));
     context.Wait(context.Submit(commands));
     const float* values = (const float*)readback.Get()->pCpuMappedAddress;
@@ -245,7 +246,9 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
                                  float(vp.getRow(1).getY()));
         commands.SetRootConstants(projection, 4);
         commands.SetRootConstants(0.1f, 8);
-        commands.Dispatch((width + 7) / 8, (height + 7) / 8, 5, { .buffers = buffers, .storageBuffers = { &output } });
+        commands.Read(buffers);
+        commands.Write(output);
+        commands.Dispatch((width + 7) / 8, (height + 7) / 8, 5);
         commands.CopyBuffer(readback, 0, output, 0, width * height * 5 * 16);
         const hz::SubmitHandle submission = context.Submit(commands);
         resources.EndFrame(submission);
