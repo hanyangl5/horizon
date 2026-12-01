@@ -125,6 +125,7 @@ void SetFrameGraphTextureImport(FrameGraph* Graph, FrameGraphTexture Texture, co
 void SetFrameGraphBufferImport(FrameGraph* Graph, FrameGraphBuffer Buffer, const GPUBuffer* pBuffer);
 void SetFrameGraphPassEnabled(FrameGraph* Graph, FrameGraphPass Pass, bool Enabled);
 void InvalidateFrameGraphHistory(FrameGraph* Graph, FrameGraphTexture Texture);
+bool IsFrameGraphHistoryValid(const FrameGraph& Graph, FrameGraphTexture Texture);
 
 // Recreates viewport-sized resources and invalidates history. Replaced GPU objects are released once the GPU is done.
 bool ResizeFrameGraph(FrameGraph* Graph, uint32_t Width, uint32_t Height);

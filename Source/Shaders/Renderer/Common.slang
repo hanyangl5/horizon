@@ -12,6 +12,8 @@ struct FrameData
     float4   Eye;
     float    Near, Far;
     uint     Width, Height;
+    float    PreExposure, InvPreviousPreExposure;
+    float2   Padding;
 };
 
 // The ray traced effects run at a reduced resolution. Each of their texels samples one full-resolution GBuffer pixel,

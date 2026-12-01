@@ -131,7 +131,7 @@ float4 UnpackFragment(uint2 Packed)
             RWTexture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsIndex];
             uint              PrevIndex;
             InterlockedExchange(Heads[uint2(Input.Position.xy)], Index, PrevIndex);
-            uint2               PackedColor = PackFragment(Color, Alpha);
+            uint2               PackedColor = PackFragment(Color * Frame[0].PreExposure, Alpha);
             RWByteAddressBuffer Nodes = ResourceDescriptorHeap[OitNodesIndex];
             Nodes.Store4(Index * sizeof(OITNode), uint4(PackedColor, asuint(Input.Position.z), PrevIndex));
         }
@@ -194,16 +194,17 @@ void ResolveMain(uint3 ID : SV_DispatchThreadID)
         Frags[J] = ToInsert;
     }
 
-    Texture2D<float4> Opaque = ResourceDescriptorHeap[OitOpaqueIndex];
-    float4            Color = Opaque.Load(int3(ID.xy, 0));
+    Texture2D<float3> Opaque = ResourceDescriptorHeap[OitOpaqueIndex];
+    float3            Color = Opaque.Load(int3(ID.xy, 0));
     for (uint I = 0; I < NumFragments; I++)
     {
-        Color = lerp(Color, float4(Frags[I].Color), clamp(float(Frags[I].Color.a + OitOpacityBoost), 0.0, 1.0));
+        Color = lerp(Color, float3(Frags[I].Color.rgb), clamp(float(Frags[I].Color.a + OitOpacityBoost), 0.0, 1.0));
     }
     if (OitShowHeatmap > 0 && NumFragments > 0)
     {
-        Color = (1.0 + sin(5.0 * OitTime)) * float4(float3(NumFragments + 1, NumFragments + 1, 0), 0.0) / 16.0;
+        StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+        Color = Frames[0].PreExposure * (1.0 + sin(5.0 * OitTime)) * float3(NumFragments + 1, NumFragments + 1, 0) / 16.0;
     }
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OitOutputIndex];
+    RWTexture2D<float3> Output = ResourceDescriptorHeap[OitOutputIndex];
     Output[ID.xy] = Color;
 }

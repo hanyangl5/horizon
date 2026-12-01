@@ -103,7 +103,7 @@ float4 PSMain(PSInput Input): SV_Target0
     const int3        Pixel = int3(int2(Input.Position.xy), 0);
     Texture2D<float4> Emissive = ResourceDescriptorHeap[EmissiveIndex];
     Texture2D<float>  DepthTexture = ResourceDescriptorHeap[DepthIndex];
-    half3             Scene = half3(Emissive.Load(Pixel).rgb);
+    float3            Scene = Emissive.Load(Pixel).rgb;
     float             Depth = DepthTexture.Load(Pixel);
     // The depth target clears to 1.0 and the projection maps the far plane there, so only the cleared
     // value means "no geometry". Anything below it is lit, however far away the far plane puts it.
@@ -158,8 +158,8 @@ float4 PSMain(PSInput Input): SV_Target0
     }
     if (GTAOIndex != INVALID_TEXTURE)
     {
-        Texture2D<float4> Occlusion = ResourceDescriptorHeap[GTAOIndex];
-        AO *= Occlusion.Load(Pixel).r;
+        Texture2D<float> Occlusion = ResourceDescriptorHeap[GTAOIndex];
+        AO *= Occlusion.Load(Pixel);
     }
 
     const float3 V = normalize(Frame[0].Eye.xyz - WorldPos);
@@ -184,5 +184,5 @@ float4 PSMain(PSInput Input): SV_Target0
 
     const float3 DirectLighting = AccumulateMainLight(Light, GBuffer, V, Visibility) +
                                   AccumulateScreenLights(uint2(Pixel.xy), Frame[0].Near, Light, GBuffer, WorldPos, V);
-    return float4(float3(Scene) + DirectLighting + Indirect.Diffuse + Indirect.Specular, 1.0);
+    return float4(Scene + (DirectLighting + Indirect.Diffuse + Indirect.Specular) * Frame[0].PreExposure, 1.0);
 }

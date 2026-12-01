@@ -14,7 +14,7 @@ struct EnvironmentFiles
 class EnvironmentPass
 {
 public:
-    EnvironmentPass(hz::RenderContext& Context, hz::Format ColorFormat = hz::Format::R32G32B32A32_SFLOAT,
+    EnvironmentPass(hz::RenderContext& Context, hz::Format ColorFormat,
                     hz::Format DepthFormat = hz::Format::D24_UNORM_S8_UINT);
     // Resource replacement and unload require completion of earlier draws using this environment.
     bool Load(const EnvironmentFiles& Files);

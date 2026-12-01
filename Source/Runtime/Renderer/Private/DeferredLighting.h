@@ -70,7 +70,7 @@ struct DeferredGBuffer
 class DeferredLighting
 {
 public:
-    static constexpr hz::Format ColorFormat = hz::Format::R32G32B32A32_SFLOAT;
+    static constexpr hz::Format ColorFormat = hz::Format::B10G11R11_UFLOAT;
 
     explicit DeferredLighting(hz::RenderContext& Context);
     void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const LightingResources& Resources,

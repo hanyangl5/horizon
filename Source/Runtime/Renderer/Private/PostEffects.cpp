@@ -10,8 +10,9 @@ struct PostMeteringConstants
 {
     uint32_t SceneColorIndex;
     uint32_t HistogramIndex;
+    float    InversePreExposure;
 };
-static_assert(sizeof(PostMeteringConstants) == 2 * sizeof(uint32_t));
+static_assert(sizeof(PostMeteringConstants) == 3 * sizeof(uint32_t));
 
 struct PostBloomDownsampleConstants
 {
@@ -39,8 +40,10 @@ struct PostLuminanceConstants
     uint32_t OutputIndex;
     uint32_t PreviousIndex = 0;
     float    DeltaSeconds = 0.0f;
+    uint32_t ExposureScaleIndex;
+    float    ExposureCompensation;
 };
-static_assert(sizeof(PostLuminanceConstants) == 3 * sizeof(uint32_t) + sizeof(float));
+static_assert(sizeof(PostLuminanceConstants) == 6 * sizeof(uint32_t));
 
 struct PostToneConstants
 {
@@ -78,8 +81,15 @@ static hz::CVar GBloomStrength("r.Bloom.Strength", 0.01f, 0.0f, "Bloom contribut
 static hz::CVar GAdaptationSpeed("r.Exposure.AdaptationSpeed", 9.0f, 0.0f,
                                  "Brightening-scene adaptation in EV/s; darkening uses one third of this speed.");
 
-PostEffects::PostEffects(hz::RenderContext& Context): Context(Context)
+PostEffects::PostEffects(hz::RenderContext& Context, uint32_t FrameCount): Context(Context)
 {
+    ExposureScaleBuffer = Context.CreateBuffer({ .Size = sizeof(float), .ElementCount = 1, .StructStride = sizeof(float),
+                                                 .Name = "Renderer.HDR.ExposureScale", .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                 .StartState = RESOURCE_STATE_UNORDERED_ACCESS, .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
+    ExposureReadback = Context.CreateBuffer({ .Size = FrameCount * sizeof(float), .Name = "Renderer.HDR.ExposureReadback",
+                                              .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU, .StartState = RESOURCE_STATE_COPY_DEST,
+                                              .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+    ASSERT(ExposureScaleBuffer.IsValid() && ExposureReadback.IsValid());
     Sampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
     MeteringPipeline = Context.CreateComputePipeline({
@@ -100,6 +110,30 @@ PostEffects::PostEffects(hz::RenderContext& Context): Context(Context)
     });
     ASSERT(Sampler.IsValid() && MeteringPipeline.IsValid() && AdaptationPipeline.IsValid() && BloomDownsamplePipeline.IsValid() &&
            BloomUpsamplePipeline.IsValid());
+}
+
+float PostEffects::GetPreExposure(uint32_t FrameIndex, hz::Span<hz::SubmitHandle> Submissions, bool HistoryValid) const
+{
+    if (Settings.ToneMapping == ToneMappingMode::None)
+    {
+        const float Exposure = GExposure.GetFloat();
+        return Exposure > 0.0f ? Exposure : 1.0f;
+    }
+    if (HistoryValid)
+    {
+        // Slots follow the renderer's submission ring. Only read GPU writes whose fence has completed.
+        for (uint32_t Age = 1; Age <= ValidReadbacks; ++Age)
+        {
+            const uint32_t Slot = (FrameIndex + Submissions.Count - Age) % Submissions.Count;
+            const hz::SubmitHandle Submission = Submissions.Data[Slot];
+            if (Submission.IsValid() && Context.IsComplete(Submission))
+            {
+                const float Exposure = static_cast<const float*>(ExposureReadback.Get()->pCpuMappedAddress)[Slot];
+                return isfinite(Exposure) && Exposure > 0.0f ? Exposure : 1.0f;
+            }
+        }
+    }
+    return 1.0f;
 }
 
 void PostEffects::Resize(hz::Format OutputFormat)
@@ -126,7 +160,8 @@ void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& Scene
     Commands.BeginGpuTimestamp("HDR");
     hz::DependencyList          MeteringDependencies;
     const PostMeteringConstants Metering = { .SceneColorIndex = MeteringDependencies.Sample(&SceneColor),
-                                             .HistogramIndex = MeteringDependencies.Store(Targets.Histogram) };
+                                             .HistogramIndex = MeteringDependencies.Store(Targets.Histogram),
+                                             .InversePreExposure = Targets.InversePreExposure };
     Commands.SetPipeline(MeteringPipeline);
     Commands.SetRootConstants(Metering);
     Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1, MeteringDependencies.Get());
@@ -157,7 +192,7 @@ void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& Scen
         .AdaptedLuminanceIndex = Adapted.GetSrvIndex(),
         .Threshold = 1,
         .AutoExposure = Settings.ToneMapping != ToneMappingMode::None ? 1u : 0u,
-        .Exposure = GExposure.GetFloat(),
+        .Exposure = GExposure.GetFloat() * Targets.InversePreExposure,
     };
     Commands.SetRootConstants(Downsample);
     Commands.Dispatch((BloomWidth + 15) / 16, (BloomHeight + 15) / 16, 1,
@@ -200,10 +235,21 @@ void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, c
         .OutputIndex = Dependencies.Store(Targets.Adapted),
         .PreviousIndex = Dependencies.Sample(Targets.AdaptedValid ? Targets.PreviousAdapted : nullptr),
         .DeltaSeconds = fmaxf(DeltaSeconds, 0.0f) * (GAdaptationSpeed.GetFloat() / 3.0f),
+        .ExposureScaleIndex = Dependencies.Write(ExposureScaleBuffer),
+        .ExposureCompensation = GExposure.GetFloat(),
     };
     Commands.SetPipeline(AdaptationPipeline);
     Commands.SetRootConstants(Constants);
     Commands.Dispatch(1, 1, 1, Dependencies.Get());
+    Commands.CopyBuffer(ExposureReadback, Targets.FrameIndex * sizeof(float), ExposureScaleBuffer, 0, sizeof(float));
+    if (!Targets.AdaptedValid)
+    {
+        ValidReadbacks = 0;
+    }
+    if (ValidReadbacks < ExposureReadback.GetSize() / sizeof(float))
+    {
+        ++ValidReadbacks;
+    }
 }
 
 void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
@@ -222,7 +268,7 @@ void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& Scene
         .BloomIndex = Dependencies.Sample(Bloom),
         .SamplerIndex = Sampler.GetIndex(),
         .ToneMapping = (uint32_t)Settings.ToneMapping,
-        .Exposure = GExposure.GetFloat(),
+        .Exposure = GExposure.GetFloat() * Targets.InversePreExposure,
         .BloomStrength = GBloom.GetBool() && Bloom ? GBloomStrength.GetFloat() : 0.0f,
         .MaxWhite = Settings.MaxWhite,
         .P = Settings.UchimuraP,

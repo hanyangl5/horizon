@@ -16,7 +16,7 @@ cbuffer RootConstant0
 void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 {
     Texture2D<float4>   Input = ResourceDescriptorHeap[InputIndex];
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float3> Output = ResourceDescriptorHeap[OutputIndex];
     Texture2D<float>    Adapted = ResourceDescriptorHeap[AdaptedLuminanceIndex];
     SamplerState        ClampSampler = SamplerDescriptorHeap[SamplerIndex];
     uint                Width;
@@ -37,10 +37,9 @@ void CSMain(uint3 DispatchId : SV_DispatchThreadID)
         float AverageLuminance = Adapted.Load(int3(0, 0, 0));
         float Scale = AutoExposure != 0 ? ExposureScale(AverageLuminance, Exposure) : Exposure;
         Color *= Scale;
-        // Soft knee around an exposure-relative threshold of 1; a 2x2 average still keeps subpixel highlights.
         float ExposedLuminance = max(Luminance(Color), 0.0001);
         float Knee = clamp(ExposedLuminance - 0.5, 0.0, 1.0);
         Color *= max(ExposedLuminance - 1.0, Knee * Knee * 0.5) / ExposedLuminance;
     }
-    Output[DispatchId.xy] = float4(Color, 1.0);
+    Output[DispatchId.xy] = Color;
 }

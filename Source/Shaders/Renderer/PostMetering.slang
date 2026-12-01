@@ -5,6 +5,7 @@ cbuffer RootConstant0
 {
     uint SceneColorIndex;
     uint HistogramIndex;
+    float InversePreExposure;
 };
 
 groupshared uint SharedHistogram[HistogramSize];
@@ -27,7 +28,7 @@ void CSMain(uint3 Group : SV_GroupID, uint Lane : SV_GroupIndex)
         for (uint X = Lane; X < Width; X += HistogramSize)
         {
             float3 Color = SceneColor.Load(int3(X, Y, 0)).rgb;
-            float LuminanceValue = dot(Color, float3(1.0 / 3.0));
+            float LuminanceValue = dot(Color, float3(1.0 / 3.0)) * InversePreExposure;
             if (isfinite(LuminanceValue) && LuminanceValue > exp2(HistogramMinEV))
             {
                 float Position = saturate((log2(LuminanceValue) - HistogramMinEV) / (HistogramMaxEV - HistogramMinEV));

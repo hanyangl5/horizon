@@ -19,7 +19,7 @@ class Transparency
 public:
     static constexpr uint32_t   NodeBytes = 16;
     static constexpr hz::Format HeadsFormat = hz::Format::R32_UINT;
-    static constexpr hz::Format ColorFormat = hz::Format::R32G32B32A32_SFLOAT;
+    static constexpr hz::Format ColorFormat = hz::Format::B10G11R11_UFLOAT;
 
     explicit Transparency(hz::RenderContext& Context, hz::Format DepthFormat = hz::Format::D24_UNORM_S8_UINT);
 

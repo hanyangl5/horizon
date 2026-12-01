@@ -156,7 +156,7 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
     Commands.Dispatch((Width + 7) / 8, (Height + 7) / 8, 1,
                       { .sampledTextures = { &Heads, &OpaqueColor },
                         .storageTextures = { &Color },
-                        .buffers = { &Nodes },
+                        .buffers = { &Nodes, Frame.Buffer },
                         .storageBuffers = { &Counters } });
     Commands.EndGpuTimestamp();
 }

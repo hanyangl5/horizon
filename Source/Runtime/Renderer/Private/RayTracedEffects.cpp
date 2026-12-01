@@ -110,13 +110,14 @@ void RayTracedEffects::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, c
     }
     const hz::GPUAccelerationStructure& TLAS = RayScene.GetSceneTLAS();
     const hz::GPUBuffer&                DrawData = Draws.GetDrawData(View.FrameIndex);
+    const hz::GpuSceneBuffers&          Buffers = View.GpuScene.GetBuffers();
     auto        Index = [](const hz::GPUTexture* Texture) { return Texture && Texture->IsValid() ? Texture->GetSrvIndex() : UINT32_MAX; };
     RTConstants                         Constants = {
                                 .FrameIndexBuffer = Frame.Index,
                                 .LightingIndex = Lighting.LightingFrame.Index,
                                 .DrawsIndex = DrawData.GetSrvIndex(),
-                                .MaterialsIndex = View.GpuScene.GetBuffers().materials.GetSrvIndex(),
-                                .TexturesIndex = View.GpuScene.GetBuffers().textures.GetSrvIndex(),
+                                .MaterialsIndex = Buffers.materials.IsValid() ? Buffers.materials.GetSrvIndex() : UINT32_MAX,
+                                .TexturesIndex = Buffers.textures.IsValid() ? Buffers.textures.GetSrvIndex() : UINT32_MAX,
                                 .SamplerIndex = MaterialSampler.GetIndex(),
                                 .TlasIndex = TLAS.IsValid() ? TLAS.GetSrvIndex() : UINT32_MAX,
                                 .NormalIndex = GBuffer.NormalMaterial->GetSrvIndex(),

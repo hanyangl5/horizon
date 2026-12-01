@@ -70,7 +70,7 @@ struct RenderTargets
 struct RenderViewState
 {
     RenderViewState(hz::RenderContext& Context, RayTracingScene& RayScene, const hz::GPUTexture& Noise, uint32_t FrameCount):
-        Upload(Context, FrameCount), RayTracing(Context, RayScene, Noise), PostProcessing(Context), Graph(hz::InitFrameGraph(&Context))
+        Upload(Context, FrameCount), RayTracing(Context, RayScene, Noise), PostProcessing(Context, FrameCount), Graph(hz::InitFrameGraph(&Context))
     {
     }
     ~RenderViewState() { hz::ExitFrameGraph(Graph); }
@@ -90,6 +90,7 @@ struct RenderViewState
     hz::FrameGraphPass                     TransparencyPass;
     hz::FrameGraphPass                     TemporalAAPass;
     TemporalJitter                         PreviousJitter = TemporalJitter{};
+    float                                  PreviousPreExposure = 1.0f;
     bool                                   TemporalAAWasEnabled = false;
 };
 struct hz::SceneRenderer

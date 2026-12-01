@@ -12,4 +12,5 @@ void CSMain()
     RWStructuredBuffer<uint> Dimensions = ResourceDescriptorHeap[OutputIndex];
     Dimensions[0] = Frames[0].Width;
     Dimensions[1] = Frames[0].Height;
+    Dimensions[2] = asuint(Frames[0].PreExposure);
 }

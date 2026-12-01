@@ -219,7 +219,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
     T.RTResult = ViewportTexture(G, RayTracedEffects::ResultFormat, "Renderer.RT.ShadowAO", false, RayTracedEffects::ResolutionShift);
     T.RTScratch =
         ViewportTexture(G, RayTracedEffects::ScratchFormat, "Renderer.RT.DenoiseScratch", false, RayTracedEffects::ResolutionShift);
-    T.HybridReflection = ViewportTexture(G, DeferredLighting::ColorFormat, "HSR.Result", true);
+    T.HybridReflection = ViewportTexture(G, HybridReflections::ResultFormat, "HSR.Result", true);
     T.RTReflection =
         ViewportTexture(G, RayTracedEffects::ReflectionFormat, "Renderer.RT.Reflection", false, RayTracedEffects::ResolutionShift);
     T.RTReflectionHistory = ViewportTexture(G, RayTracedEffects::ReflectionFormat, "Renderer.RT.ReflectionHistory", false,
@@ -231,7 +231,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
     T.SceneColor = ViewportTexture(G, DeferredLighting::ColorFormat, "Renderer.DeferredLighting.Color", true);
     T.OITHeads = ViewportTexture(G, Transparency::HeadsFormat, "Renderer.OIT.Heads", false);
     T.TransparentColor = ViewportTexture(G, Transparency::ColorFormat, "Renderer.OIT.Resolved", false);
-    T.TemporalColor = ViewportTexture(G, DeferredLighting::ColorFormat, "Renderer.TAA.History", false, 0, true);
+    T.TemporalColor = ViewportTexture(G, TemporalAA::HistoryFormat, "Renderer.TAA.History", false, 0, true);
     const DescriptorType RawStorage = (DescriptorType)(DESCRIPTOR_TYPE_BUFFER_RAW | DESCRIPTOR_TYPE_RW_BUFFER_RAW);
     // One fragment per pixel on average, as before.
     T.OITNodes = hz::AddFrameGraphBuffer(G, { .Buffer = { .StructStride = 4,
@@ -579,7 +579,9 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                 PostEffectsTargets   PostTargets = { .Histogram = hz::GetFrameGraphTexture(Pass, Targets.Histogram),
                                                      .PreviousAdapted = hz::GetFrameGraphHistory(Pass, Targets.AdaptedLuminance),
                                                      .Adapted = hz::GetFrameGraphTexture(Pass, Targets.AdaptedLuminance),
-                                                     .AdaptedValid = hz::IsFrameGraphHistoryValid(Pass, Targets.AdaptedLuminance) };
+                                                     .AdaptedValid = hz::IsFrameGraphHistoryValid(Pass, Targets.AdaptedLuminance),
+                                                     .InversePreExposure = 1.0f / Frame.Camera.PreExposure,
+                                                     .FrameIndex = Frame.View.FrameIndex };
                 for (uint32_t Level = 0; Level < PostEffectsTargets::BloomLevels; ++Level)
                 {
                     PostTargets.BloomDown[Level] = hz::GetFrameGraphTexture(Pass, Targets.BloomDown[Level]);
@@ -665,6 +667,7 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
     FrameGraph*          Graph = State.Graph;
     const RenderTargets& Targets = State.Targets;
     Upload.BeginFrame(FrameIndex);
+    const float PreExposure = State.PostProcessing.GetPreExposure(FrameIndex, Submissions, IsFrameGraphHistoryValid(*Graph, Targets.AdaptedLuminance));
     const hz::RenderCamera* Camera = Scene.GetCamera(State.CameraId);
     ASSERT(Camera);
     const hz::RenderCamera& CameraState = *Camera;
@@ -684,7 +687,9 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
                                          .Near = CameraState.lens.nearPlane,
                                          .Far = CameraState.lens.farPlane,
                                          .Width = Target.GetWidth(),
-                                         .Height = Target.GetHeight() };
+                                         .Height = Target.GetHeight(),
+                                         .PreExposure = PreExposure,
+                                         .InvPreviousPreExposure = 1.0f / State.PreviousPreExposure };
     const hz::BufferSrv  Frame = Upload.UploadStructured(&FrameValues, sizeof(FrameValues));
     ASSERT(Frame.IsValid());
     // Frame shape the passes depend on.
@@ -826,6 +831,7 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
                         Jitter.X, Jitter.Y);
     }
     State.PreviousJitter = Jitter;
+    State.PreviousPreExposure = PreExposure;
     State.TemporalAAWasEnabled = GTemporalAA.GetBool();
 }
 

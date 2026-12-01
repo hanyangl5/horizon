@@ -41,15 +41,18 @@ struct PostEffectsTargets
     const hz::GPUTexture* Adapted = nullptr;
     // Start directly at the metered luminance when history is invalid.
     bool                  AdaptedValid = false;
+    float                 InversePreExposure = 1.0f;
+    uint32_t              FrameIndex = 0;
 };
 
 class PostEffects
 {
 public:
     static constexpr hz::Format AdaptedFormat = hz::Format::R32_SFLOAT;
-    static constexpr hz::Format BloomFormat = hz::Format::R16G16B16A16_SFLOAT;
+    static constexpr hz::Format BloomFormat = hz::Format::B10G11R11_UFLOAT;
 
-    explicit PostEffects(hz::RenderContext& Context);
+    PostEffects(hz::RenderContext& Context, uint32_t FrameCount);
+    float GetPreExposure(uint32_t FrameIndex, hz::Span<hz::SubmitHandle> Submissions, bool HistoryValid) const;
     // Rebuilds the tone map pipeline when the output format changes.
     void Resize(hz::Format OutputFormat);
     void Execute(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget, float DeltaSeconds,
@@ -64,6 +67,9 @@ private:
                  const PostEffectsTargets& Targets, bool WindowEncoding);
 
     hz::RenderContext& Context;
+    hz::GPUBuffer      ExposureScaleBuffer;
+    hz::GPUBuffer      ExposureReadback;
+    uint32_t           ValidReadbacks = 0;
     hz::GPUSampler     Sampler;
     hz::GPUPipeline    MeteringPipeline;
     hz::GPUPipeline    AdaptationPipeline;

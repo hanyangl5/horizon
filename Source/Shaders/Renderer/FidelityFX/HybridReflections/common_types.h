@@ -106,7 +106,6 @@ struct FrameInfo
     uint32_t reset;
     uint32_t mip_count;
     uint32_t spd_group_count;
-    uint32_t pad2;
 
 #else
     float4x4 inv_view_proj;
@@ -135,8 +134,8 @@ struct FrameInfo
     uint reset;
     uint mip_count;
     uint spd_group_count;
-    uint pad2;
 #endif
+    float inv_previous_pre_exposure;
 
     float temporal_stability_factor;
     float ssr_confidence_threshold;

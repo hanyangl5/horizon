@@ -14,5 +14,6 @@ struct FrameData
     Vector4  Eye = Vector4(0, 0, 0, 1);
     float    Near = 0, Far = 0;
     uint32_t Width = 0, Height = 0;
+    float    PreExposure = 1, InvPreviousPreExposure = 1;
 };
-static_assert(sizeof(FrameData) == 224);
+static_assert(offsetof(FrameData, PreExposure) == 224 && sizeof(FrameData) == 240);

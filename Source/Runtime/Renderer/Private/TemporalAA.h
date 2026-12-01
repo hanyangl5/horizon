@@ -20,6 +20,7 @@ struct TemporalAAInputs
 class TemporalAA
 {
 public:
+    static constexpr hz::Format HistoryFormat = hz::Format::R16G16B16A16_SFLOAT;
     explicit TemporalAA(hz::RenderContext& Context);
     static TemporalJitter GetJitter(uint32_t FrameIndex, uint32_t Width, uint32_t Height);
     void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::GPUSampler& Sampler, const TemporalAAInputs& Inputs,

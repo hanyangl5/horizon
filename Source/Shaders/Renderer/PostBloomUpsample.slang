@@ -12,7 +12,7 @@ void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 {
     Texture2D<float4>   Down = ResourceDescriptorHeap[DownIndex];
     Texture2D<float4>   Input = ResourceDescriptorHeap[InputIndex];
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float3> Output = ResourceDescriptorHeap[OutputIndex];
     SamplerState        ClampSampler = SamplerDescriptorHeap[SamplerIndex];
     uint                Width;
     uint                Height;
@@ -38,5 +38,5 @@ void CSMain(uint3 DispatchId : SV_DispatchThreadID)
     Blur += Input.SampleLevel(ClampSampler, UV + Texel * float2(0.0, 1.0), 0).rgb * 0.125;
     Blur += Input.SampleLevel(ClampSampler, UV + Texel * float2(1.0, 1.0), 0).rgb * 0.0625;
     // This level keeps its own downsample so wide and tight glare both reach the composite.
-    Output[DispatchId.xy] = float4(Down.Load(int3(DispatchId.xy, 0)).rgb + Blur, 1.0);
+    Output[DispatchId.xy] = Down.Load(int3(DispatchId.xy, 0)).rgb + Blur;
 }

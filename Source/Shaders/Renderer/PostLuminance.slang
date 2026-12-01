@@ -7,6 +7,8 @@ cbuffer RootConstant0
     uint OutputIndex;
     uint PreviousIndex;
     float DeltaSeconds;
+    uint ExposureScaleIndex;
+    float ExposureCompensation;
 };
 
 groupshared float Buckets[HistogramSize];
@@ -82,5 +84,7 @@ void CSAdapt(uint Lane : SV_GroupIndex)
         }
         RWTexture2D<float> Output = ResourceDescriptorHeap[OutputIndex];
         Output[uint2(0, 0)] = Target;
+        RWStructuredBuffer<float> Scale = ResourceDescriptorHeap[ExposureScaleIndex];
+        Scale[0] = ExposureScale(Target, ExposureCompensation);
     }
 }

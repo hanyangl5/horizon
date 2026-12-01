@@ -113,6 +113,11 @@ float2 SampleMotionVector(float2 uv)
     return DecodeMotionVector(g_motion_vector.Load(int3(HybridPixel(g_motion_vector, uv), 0)).xyz);
 }
 
+float3 SampleSceneRadianceHistory(float2 uv)
+{
+    return g_lit_scene_history.SampleLevel(g_linear_sampler, uv - SampleMotionVector(uv), 0.0).rgb * g_frame_info.inv_previous_pre_exposure;
+}
+
 float SampleDepth(float2 uv)
 {
     return g_gbuffer_depth.SampleLevel(g_linear_sampler, uv, 0.0).x;
@@ -427,7 +432,7 @@ void WriteRadiance(uint packed_coords, float4 radiance)
 
                 float3 reflection_radiance;
                 if (g_hsr_mask & HSR_FLAGS_SHADING_USE_SCREEN) {
-                    reflection_radiance = g_lit_scene_history.SampleLevel(g_linear_sampler, hit.xy - SampleMotionVector(hit.xy), 0.0).xyz;
+                    reflection_radiance = SampleSceneRadianceHistory(hit.xy);
                 }
                 else {
                     float4 albedo = g_gbuffer_full_albedo.SampleLevel(g_linear_sampler, hit.xy, 0.0).xyzw;
@@ -773,7 +778,7 @@ void WriteRadiance(uint packed_coords, float4 radiance)
         abs(FFX_DNSR_Reflections_GetLinearDepth(hituv, projected.z / projected.w) -
             FFX_DNSR_Reflections_GetLinearDepth(hituv, SampleDepth(hituv))) < g_depth_buffer_thickness)
     {
-        float3 reflection_radiance = g_lit_scene_history.SampleLevel(g_linear_sampler, hituv - SampleMotionVector(hituv), 0.0).xyz;
+        float3 reflection_radiance = SampleSceneRadianceHistory(hituv);
         WriteRadiance(packed_coords, float4(reflection_radiance, gbuffer.world_ray_length));
     }
     else

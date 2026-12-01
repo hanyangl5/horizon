@@ -241,7 +241,8 @@ PSOutput PSMain(PSInput Input, bool FrontFace : SV_IsFrontFace)
     float2 PackedMaterial = PackMaterialProperties(Roughness, 0.5);
 
     PSOutput Output;
-    Output.Emissive = float4(Emissive, 0.0);
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    Output.Emissive = float4(Emissive * Frames[0].PreExposure, 0.0);
     Output.NormalMaterial = float4(EncodeOctNormal(N), PackedMaterial.x, PackedMaterial.y);
     Output.BaseColorMetallic = float4(BaseColorValue.rgb, Metallic);
     Output.MotionMaterialId = float4(EncodeMotionVector(Motion), min(Input.MaterialData.y, 255u) / 255.0);

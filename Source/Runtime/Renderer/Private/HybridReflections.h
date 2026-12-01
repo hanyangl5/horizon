@@ -20,6 +20,7 @@ struct HybridReflectionView
 class HybridReflections
 {
 public:
+    static constexpr hz::Format ResultFormat = hz::Format::R32G32B32A32_SFLOAT;
     explicit HybridReflections(hz::RenderContext& Context);
     void StoreSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color) { Cmd.CopyTexture(ColorHistory, Color); }
     void Execute(hz::CommandList& Commands, const HybridReflectionView& View, const DeferredGBuffer& GBuffer,

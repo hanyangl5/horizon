@@ -2,11 +2,16 @@
 #include "AssetTestFixtures.h"
 #include "../../Source/Runtime/Renderer/Private/RendererConstants.h"
 #include "../../Source/Runtime/Renderer/Private/DeferredLighting.h"
+#include "../../Source/Runtime/Renderer/Private/GTAO.h"
+#include "../../Source/Runtime/Renderer/Private/PostEffects.h"
+#include "../../Source/Runtime/Renderer/Private/TemporalAA.h"
+#include "../../Source/Runtime/Renderer/Private/Transparency.h"
 #include "../../Source/Runtime/Renderer/Private/ClusteredLighting.h"
 #include "Scene/GpuDrawList.h"
 #include "../../Source/Runtime/Renderer/Private/FrustumCulling.h"
 #include "../../Source/Runtime/Renderer/Private/RayTracingScene.h"
 #include "Renderer/SceneRenderer.h"
+#include "Core/ICVar.h"
 #include "Platform/IOperatingSystem.h"
 #include <bit>
 #include <cmath>
@@ -1619,7 +1624,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
                                       .StartState = RESOURCE_STATE_SHADER_RESOURCE,
                                       .Descriptors = stride ? DESCRIPTOR_TYPE_BUFFER : DESCRIPTOR_TYPE_BUFFER_RAW });
     };
-    const FrameData         camera = { .Eye = Vector4(0, 0, -1, 1), .Near = 0.01f, .Far = 1, .Width = 8, .Height = 8 };
+    const FrameData         camera = { .Eye = Vector4(0, 0, -1, 1), .Near = 0.01f, .Far = 1, .Width = 8, .Height = 8, .PreExposure = 0.25f };
     const LightingFrameData lighting;
     hz::RenderInstance      instances[2];
     instances[0].current = Matrix4::translation(Vector3(0, 0, 0.2f));
@@ -1647,8 +1652,8 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
                                        .Descriptors = (DescriptorType)(DESCRIPTOR_TYPE_TEXTURE | DESCRIPTOR_TYPE_RW_TEXTURE),
                                        .GetRenderTarget = target });
     };
-    hz::GPUTexture heads = image(hz::Format::R32_UINT, false), result = image(hz::Format::R32G32B32A32_SFLOAT, false);
-    hz::GPUTexture opaque = image(hz::Format::R32G32B32A32_SFLOAT, true);
+    hz::GPUTexture heads = image(hz::Format::R32_UINT, false), result = image(Transparency::ColorFormat, false);
+    hz::GPUTexture opaque = image(DeferredLighting::ColorFormat, true);
     hz::GPUTexture Depth = context.CreateTexture(
         { .Width = 8, .Height = 8, .Format = hz::Format::D32_SFLOAT, .StartState = RESOURCE_STATE_DEPTH_WRITE, .GetRenderTarget = true });
     hz::GPUBuffer counters =
@@ -1711,7 +1716,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
         commands.BeginRendering({ .colorAttachments = { { .pTexture = &opaque,
                                                           .loadAction = LOAD_ACTION_CLEAR,
                                                           .storeAction = STORE_ACTION_STORE,
-                                                          .ClearValue = { .b = 1, .a = 1 } } } });
+                                                          .ClearValue = { .b = camera.PreExposure, .a = 1 } } } });
         commands.EndRendering();
         uint32_t constants[28];
         for (uint32_t& value : constants)
@@ -1785,13 +1790,13 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
         {
             for (uint32_t channel = 0; channel < 3; ++channel)
             {
-                sum[channel] += color[pixel * 4 + channel];
+                sum[channel] += color[pixel * 4 + channel] / camera.PreExposure;
             }
             if (scenario < 3)
             {
-                EXPECT_NEAR(color[pixel * 4], 0.5, 1e-5);
-                EXPECT_NEAR(color[pixel * 4 + 1], scenario == 2 ? 0.0 : 0.25, 1e-5);
-                EXPECT_NEAR(color[pixel * 4 + 2], scenario == 2 ? 0.5 : 0.25, 1e-5);
+                EXPECT_NEAR(color[pixel * 4] / camera.PreExposure, 0.5, 1e-5);
+                EXPECT_NEAR(color[pixel * 4 + 1] / camera.PreExposure, scenario == 2 ? 0.0 : 0.25, 1e-5);
+                EXPECT_NEAR(color[pixel * 4 + 2] / camera.PreExposure, scenario == 2 ? 0.5 : 0.25, 1e-5);
             }
         }
         if (scenario == 4)
@@ -1833,7 +1838,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
                                                          .sourceDirectory = DirectoryOtherFiles,
                                                          .pFileName = "DeferredLighting.slang" },
-                                         .colorTargets = { { .Format = hz::Format::R32G32B32A32_SFLOAT } } });
+                                         .colorTargets = { { .Format = DeferredLighting::ColorFormat } } });
     const std::filesystem::path editorShaders = shaders.parent_path().parent_path() / "Editor/Shaders";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, editorShaders.string().c_str());
     hz::GPUPipeline outline = context.CreateGraphicsPipeline({
@@ -1850,7 +1855,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
             uint w,h; output.GetDimensions(w,h);
             if(id.x < w && id.y < h) {
                 float luminance = id.x < 32 ? 0.0 : id.x == 32 ? 0.125 : id.x == 64 ? 1048576.0 : 1024.0;
-                output[id.xy] = float4(luminance, luminance, luminance, 1.0);
+                output[id.xy] = float4(luminance.xxx / 1024.0, 1.0);
             }
         }
         [numthreads(6,1,1)] void CSSelectionMask(uint3 id : SV_DispatchThreadID) {
@@ -1860,8 +1865,8 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         [numthreads(8,8,1)] void CSMovingPeak(uint3 id : SV_DispatchThreadID) {
             RWTexture2D<float4> output = ResourceDescriptorHeap[outputIndex];
             uint w,h; output.GetDimensions(w,h);
-            float3 peak = peakX == 0 ? float3(asfloat(0x7fc00000), 0, 0) : float3(270,270,270);
-            if(id.x < w && id.y < h) output[id.xy] = float4(all(id.xy == uint2(peakX, 0)) ? peak : float3(0,0,0), 1);
+            float3 peak = peakX == 0 ? float3(asfloat(0x7fc00000), 0, 0) : (peakX == 1 ? 270.0 : 135.0).xxx;
+            if(id.x < w && id.y < h) output[id.xy] = float4(all(id.xy == uint2(min(peakX, 1u), 0)) ? peak : float3(0,0,0), 1);
         }
     )hlsl";
     const auto helper = [&](const char* source, uint32_t Size, const char* entry)
@@ -1892,7 +1897,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     hz::GPUTexture       source = image(1, 1, rgba), black = image(1, 1, rgba), average = image(1, 1, scalar), mapped = image(1, 1, rgba);
     hz::GPUTexture       meteringScene = image(65, 3, rgba), histogram = image(64, 4, hz::Format::R32_UINT);
     hz::GPUTexture       previous = image(1, 1, scalar), adapted = image(1, 1, scalar);
-    hz::GPUTexture       impulse = image(9, 9, rgba), blurred = image(9, 9, rgba);
+    hz::GPUTexture       impulse = image(9, 9, rgba), blurred = image(9, 9, PostEffects::BloomFormat);
     hz::GPUSampler       sampler = context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
     hz::GPUBuffer output = context.CreateBuffer({ .Size = 256 * 16,
@@ -1906,10 +1911,11 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                     .StartState = RESOURCE_STATE_COPY_DEST,
                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
 
-    hz::GPUTexture peakSource = image(2, 2, rgba), peakBright = image(1, 1, rgba);
+    hz::GPUTexture peakSource = image(2, 2, rgba), peakBright = image(1, 1, PostEffects::BloomFormat);
     hz::GPUTexture peakNormal = image(1, 1, rgba), peakBase = image(1, 1, rgba);
 
-    const FrameData   peakCamera = { .Eye = Vector4(0, 0, 2, 1), .Near = 0.01f, .Far = 2, .Width = 1, .Height = 1 };
+    hz::GPUTexture    packedLighting = image(1, 1, DeferredLighting::ColorFormat);
+    const FrameData   peakCamera = { .Eye = Vector4(0, 0, 2, 1), .Near = 0.01f, .Far = 2, .Width = 1, .Height = 1, .PreExposure = 1e-5f };
     LightingFrameData peakLight;
     peakLight.LightDirection = Vector4(0, 0, -1, 100000);
     const auto Upload = [&](const void* data, uint32_t Size)
@@ -1966,6 +1972,8 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         sourceLights[i].ready = 1;
     }
     FrameData clusterCamera = peakCamera;
+    clusterCamera.PreExposure = 1.0f;
+    const hz::GPUBuffer localCamera = Upload(&clusterCamera, sizeof(clusterCamera));
     clusterCamera.ViewProjection.setRow(3, Vector4(0, 0, 1, 0));
     hz::GPUBuffer masks = context.CreateBuffer(ClusteredLighting::GetTileMaskDesc().Resolve(clusterCamera.Width, clusterCamera.Height));
     ASSERT_TRUE(clusters.Prepare(localFrame, uploadArena, masks, sourceLights, activeLights, clusterCamera));
@@ -2047,8 +2055,8 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
 
     // Normal incidence, white dielectric, specular 8/16. Test the smooth limit and a rough lobe as well as the HDR peak.
     clusters.BuildLightTileMasks(commands, clusterCamera, masks, lightList, activeLightList, localCount);
-    constexpr uint32_t roughnessCodes[] = { 0, 51, 255, 255 };
-    constexpr uint32_t lightingOffsets[] = { 182, 15, 183, 184 };
+    constexpr uint32_t roughnessCodes[] = { 0, 51, 255, 255, 0 };
+    constexpr uint32_t lightingOffsets[] = { 182, 15, 183, 184, 186 };
     uint32_t           peakConstants[15];
     for (uint32_t& value : peakConstants)
     {
@@ -2075,34 +2083,38 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
                                                           .ClearValue = { .r = 1, .g = 1, .b = 1, .a = 0 } } } });
         commands.EndRendering();
         const hz::GPUBuffer& lighting = probe == 3 ? localLighting : peakLighting;
+        const hz::GPUBuffer& camera = probe >= 3 ? localCamera : peakFrame;
+        peakConstants[0] = camera.GetSrvIndex();
         peakConstants[1] = lighting.GetSrvIndex();
         commands.SetPipeline(deferred);
         commands.BeginRendering(
-            { .colorAttachments = { { .pTexture = &mapped, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
+            { .colorAttachments = { { .pTexture = &packedLighting, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } },
             { .sampledTextures = { &black, &average, &peakNormal, &peakBase },
-              .buffers = { &peakFrame, &lighting, &lightList, &activeLightList, &uploadArena.GetBuffer(),
+              .buffers = { &camera, &lighting, &lightList, &activeLightList, &uploadArena.GetBuffer(),
                            &masks } });
         commands.SetViewport(0, 0, 1, 1);
         commands.SetScissor(0, 0, 1, 1);
         commands.SetRootConstant(peakConstants);
         commands.Draw(3);
         commands.EndRendering();
-        read(mapped, lightingOffsets[probe]);
+        read(packedLighting, lightingOffsets[probe]);
     }
     const auto meter = [&](const hz::GPUTexture& input)
     {
         commands.SetPipeline(metering);
-        commands.SetRootConstant({ input.GetSrvIndex(), histogram.GetUavIndex() });
+        commands.SetRootConstant({ input.GetSrvIndex(), histogram.GetUavIndex(), std::bit_cast<uint32_t>(1024.0f) });
         commands.Dispatch(histogram.GetHeight(), 1, 1, { .sampledTextures = { &input }, .storageTextures = { &histogram } });
     };
+    const hz::GPUBuffer exposureScale = context.CreateBuffer({ .Size = sizeof(float), .ElementCount = 1, .StructStride = sizeof(float),
+        .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY, .StartState = RESOURCE_STATE_UNORDERED_ACCESS, .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
     const auto adaptExposure = [&](bool historyValid, float seconds, uint32_t offset)
     {
         hz::DependencyList dependencies;
         const uint32_t bindings[] = { dependencies.Sample(&histogram), dependencies.Store(&adapted),
-                                      dependencies.Sample(historyValid ? &previous : nullptr) };
+                                      dependencies.Sample(historyValid ? &previous : nullptr), std::bit_cast<uint32_t>(seconds),
+                                      dependencies.Write(exposureScale), std::bit_cast<uint32_t>(2.0f) };
         commands.SetPipeline(adapt);
         commands.SetRootConstant(bindings);
-        commands.SetRootConstants(seconds, 3);
         commands.Dispatch(1, 1, 1, dependencies.Get());
         read(adapted, offset);
     };
@@ -2129,7 +2141,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         uint32_t down, input, output, sampler;
     };
     // Bloom chain: the 2x2 box keeps a constant, and the tent upsample adds it back on top of its own level.
-    hz::GPUTexture bloomSmall = image(4, 4, rgba), bloomWide = image(9, 9, rgba);
+    hz::GPUTexture bloomSmall = image(4, 4, PostEffects::BloomFormat), bloomWide = image(9, 9, PostEffects::BloomFormat);
     Clear(impulse, 2.0f);
     Clear(bloomWide, 1.0f);
     const DownsampleConstants boxConstants = { impulse.GetSrvIndex(), bloomSmall.GetUavIndex(), sampler.GetIndex(),
@@ -2161,29 +2173,54 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         read(mapped, 177 + mode);
     }
     // A 2x2 footprint is one box step: a 270 texel keeps a quarter and the soft knee passes 66.5; a NaN texel is dropped.
-    for (uint32_t x = 0; x < 2; ++x)
+    for (uint32_t x = 0; x < 3; ++x)
     {
         commands.SetPipeline(movingPeak);
         commands.SetRootConstant({ peakSource.GetUavIndex(), x });
         commands.Dispatch(1, 1, 1, { .storageTextures = { &peakSource } });
         const DownsampleConstants movingConstants = { peakSource.GetSrvIndex(), peakBright.GetUavIndex(), sampler.GetIndex(),
-                                                      average.GetSrvIndex(), 1, 1, 1 };
+                                                      average.GetSrvIndex(), 1, 1, x == 2 ? 2.0f : 1.0f };
         commands.SetPipeline(downsample);
         commands.SetRootConstant({ (const uint32_t*)&movingConstants, sizeof(movingConstants) / 4 });
         commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakSource, &average }, .storageTextures = { &peakBright } });
-        read(peakBright, 180 + x);
+        read(peakBright, x == 2 ? 185 : 180 + x);
     }
+    // Two wide levels would already saturate R11G11B10 if accumulated before exposure.
+    Clear(peakSource, 49152.0f);
+    const DownsampleConstants bright = { peakSource.GetSrvIndex(), peakBright.GetUavIndex(), sampler.GetIndex(), average.GetSrvIndex(),
+                                         1, 0, 1.0f / 1024.0f };
+    commands.SetPipeline(downsample);
+    commands.SetRootConstants(bright);
+    commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakSource, &average }, .storageTextures = { &peakBright } });
+    const hz::GPUTexture combined = image(1, 1, PostEffects::BloomFormat);
+    commands.SetPipeline(upsample);
+    commands.SetRootConstant({ peakBright.GetSrvIndex(), peakBright.GetSrvIndex(), combined.GetUavIndex(), sampler.GetIndex() });
+    commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakBright }, .storageTextures = { &combined } });
+    read(combined, 189);
+    Clear(peakSource, 1000000.0f);
+    const DownsampleConstants overflow = { peakSource.GetSrvIndex(), peakBright.GetUavIndex(), sampler.GetIndex(), average.GetSrvIndex(), 0, 0, 1 };
+    commands.SetPipeline(downsample);
+    commands.SetRootConstants(overflow);
+    commands.Dispatch(1, 1, 1, { .sampledTextures = { &peakSource, &average }, .storageTextures = { &peakBright } });
+    read(peakBright, 187);
 
     commands.CopyBuffer(readback, 0, output, 0, 256 * 16);
+    commands.CopyBuffer(readback, 188 * 16, exposureScale, 0, sizeof(float));
 
     context.Wait(context.Submit(commands));
     const float* values = (const float*)readback.Get()->pCpuMappedAddress;
     ASSERT_NE(values, nullptr);
+    EXPECT_NEAR(values[188 * 4], 2.0f * 0.18f / values[9 * 4], 1e-8f);
+    for (uint32_t channel = 0; channel < 3; ++channel)
+    {
+        EXPECT_FLOAT_EQ(values[185 * 4 + channel], values[181 * 4 + channel]);
+        EXPECT_FLOAT_EQ(values[189 * 4 + channel], 94.0f);
+    }
     for (uint32_t x = 0; x < 2; ++x)
     {
         for (uint32_t channel = 0; channel < 3; ++channel)
         {
-            EXPECT_NEAR(values[(180 + x) * 4 + channel], x == 0 ? 0.0f : 66.5f, 2e-5) << x;
+            EXPECT_FLOAT_EQ(values[(180 + x) * 4 + channel], x == 0 ? 0.0f : 66.0f) << x;
         }
     }
     // Cookbook shared/Tonemap.h reference goldens: gray 1.2, white 2 and default Uchimura/PBR-neutral controls, linear SDR.
@@ -2209,6 +2246,15 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
     const double f0 = 0.08 * 8.0 / 16.0, pi = 3.141592653589793;
     for (uint32_t probe = 0; probe < TF_ARRAY_COUNT(roughnessCodes); ++probe)
     {
+        if (probe == 4)
+        {
+            for (uint32_t channel = 0; channel < 3; ++channel)
+            {
+                EXPECT_FLOAT_EQ(values[186 * 4 + channel], channel == 2 ? 64512.0f : 65024.0f);
+                EXPECT_FLOAT_EQ(values[187 * 4 + channel], channel == 2 ? 64512.0f : 65024.0f);
+            }
+            continue;
+        }
         const double roughness = roughnessCodes[probe] / 255.0;
         const double albedo = roughness > 0.0 ? 1.0 - std::pow(roughness, 1.0 / roughness) * ((roughness + 0.0266916) / 1.466495)
                                              : 1.0;
@@ -2220,9 +2266,9 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         const double expected = illuminance * (diffuseWeight / pi + specularWeight * f0 / (4.0 * pi * alphaSquared));
         for (uint32_t channel = 0; channel < 3; ++channel)
         {
-            const float value = values[lightingOffsets[probe] * 4 + channel];
+            const float value = values[lightingOffsets[probe] * 4 + channel] / (probe == 3 ? 1.0f : peakCamera.PreExposure);
             EXPECT_TRUE(std::isfinite(value));
-            EXPECT_NEAR(value, expected, expected * 2e-5) << roughness;
+            EXPECT_NEAR(value, expected, expected / (channel == 2 ? 32.0 : 64.0)) << roughness;
         }
     }
     for (uint32_t x = 0; x < 6; ++x)
@@ -2233,7 +2279,7 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
         EXPECT_NEAR(color[1], edge ? 0.32f : 1.2f, 1e-5f);
         EXPECT_NEAR(color[2], edge ? 0.02f : 1.2f, 1e-5f);
     }
-    EXPECT_GT(values[15 * 4], 65504.0f);
+    EXPECT_GT(values[15 * 4] / peakCamera.PreExposure, 65504.0f);
     EXPECT_NEAR(values[12 * 4], 1024.0f, 0.01f); // Black background and both outliers are excluded.
     EXPECT_NEAR(values[13 * 4], 256.0f, 0.01f);
     EXPECT_NEAR(values[14 * 4], 4096.0f, 0.05f);
@@ -2449,15 +2495,16 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
     static constexpr char supportSource[] = R"(
         cbuffer RootConstant0 { uint A; uint B; uint C; uint D; uint E; };
         [numthreads(8,8,1)] void Seed(uint3 id : SV_DispatchThreadID) {
-            RWTexture2D<float4> color = ResourceDescriptorHeap[A];
+            RWTexture2D<float3> color = ResourceDescriptorHeap[A];
             RWTexture2D<float> depth = ResourceDescriptorHeap[B];
             RWTexture2D<float4> motion = ResourceDescriptorHeap[C];
             RWTexture2D<float4> history = ResourceDescriptorHeap[D];
             RWTexture2D<float4> normals = ResourceDescriptorHeap[E];
-            color[id.xy] = float4((id.x / 8.0).xxx, 1);
+            color[id.xy] = id.y < 2 ? 0.0 : (id.x / 8.0).xxx;
             depth[id.xy] = id.y == 7 ? 1.0 : id.x >= 4 ? 0.35 : 0.65;
             motion[id.xy] = float4(0, 8.0 / 255.0, 128.0 / 255.0, 0);
-            history[id.xy] = float4(0.5, 0.5, 0.5, id.x == 1 ? 5.0 : 1.0);
+            float h = id.y == 0 ? 1.0 / 262144.0 : 0.25;
+            history[id.xy] = float4(h.xxx, id.x == 1 ? 32.0 : 512.0);
             normals[id.xy] = float4(1, 1, 51.0 / 1023.0, 0);
         }
         [numthreads(1,1,1)] void Read() {
@@ -2469,6 +2516,7 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
                                temporal.Load(int3(3, 7, 0)).a, ao.Load(int3(3, 7, 0)).r);
             output[1] = float4(ao.Load(int3(3, 3, 0)).r, ao.Load(int3(7, 3, 0)).r,
                                filtered.Load(int3(3, 3, 0)).r, filtered.Load(int3(3, 7, 0)).a);
+            output[2] = float4(temporal.Load(int3(3, 0, 0)).rgb, temporal.Load(int3(3, 3, 0)).a);
         }
     )";
     const auto supportPipeline = [&](const char* entry)
@@ -2491,11 +2539,15 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
                                        .Descriptors = (DescriptorType)(DESCRIPTOR_TYPE_TEXTURE | DESCRIPTOR_TYPE_RW_TEXTURE),
                                        .Flags = TEXTURE_CREATION_FLAG_FORCE_2D });
     };
-    const hz::GPUTexture color = image(8), depth = image(8, hz::Format::R32_SFLOAT), motion = image(8), history = image(8),
-                         normals = image(8), resolved = image(8), halfAO = image(4), ao = image(8);
+    const hz::GPUTexture color = image(8, DeferredLighting::ColorFormat), depth = image(8, hz::Format::R32_SFLOAT), motion = image(8),
+                         history = image(8, TemporalAA::HistoryFormat), normals = image(8), resolved = image(8, TemporalAA::HistoryFormat),
+                         halfAO = image(4, GTAO::TargetFormat), ao = image(8, GTAO::TargetFormat);
     const hz::GPUSampler sampler =
         context.CreateSampler({ .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE });
-    const FrameData frame = { .Eye = Vector4(0, 0, -2, 1) };
+    // Homogeneous scaling leaves screen positions unchanged and exercises a clip W beyond FP16's finite range.
+    const FrameData frame = { .ViewProjection = Matrix4::identity() * 262144.0f, .PreviousViewProjection = Matrix4::identity() * 262144.0f,
+                              .InverseViewProjection = Matrix4::identity() * (1.0f / 262144.0f), .Eye = Vector4(0, 0, -2, 1),
+                              .InvPreviousPreExposure = 2.0f };
     const hz::GPUBuffer frameBuffer = context.CreateBuffer({ .Size = sizeof(frame),
                                                              .ElementCount = 1,
                                                              .StructStride = sizeof(frame),
@@ -2504,13 +2556,13 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
                                                              .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
                                                              .StartState = RESOURCE_STATE_SHADER_RESOURCE,
                                                              .Descriptors = DESCRIPTOR_TYPE_BUFFER });
-    const hz::GPUBuffer output = context.CreateBuffer({ .Size = 32,
-                                                         .ElementCount = 2,
+    const hz::GPUBuffer output = context.CreateBuffer({ .Size = 48,
+                                                         .ElementCount = 3,
                                                          .StructStride = 16,
                                                          .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                                          .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
                                                          .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
-    const hz::GPUBuffer readback = context.CreateBuffer({ .Size = 32,
+    const hz::GPUBuffer readback = context.CreateBuffer({ .Size = 48,
                                                            .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                            .StartState = RESOURCE_STATE_COPY_DEST,
                                                            .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
@@ -2540,17 +2592,19 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
     commands.SetPipeline(read);
     commands.SetRootConstant({ resolved.GetSrvIndex(), ao.GetSrvIndex(), output.GetUavIndex(), history.GetSrvIndex() });
     commands.Dispatch(1, 1, 1, { .sampledTextures = { &resolved, &ao, &history }, .storageBuffers = { &output } });
-    commands.CopyBuffer(readback, 0, output, 0, 32);
+    commands.CopyBuffer(readback, 0, output, 0, 48);
     context.Wait(context.Submit(commands));
     const float* values = (const float*)readback.Get()->pCpuMappedAddress;
-    EXPECT_NEAR(values[0], 0.4875f, 1e-4f); // Accepted neighboring history.
+    EXPECT_NEAR(values[0], 0.4875f, 1.0f / 4096.0f); // Accepted history after exposure correction, stored in FP16.
     EXPECT_NEAR(values[1], 0.125f, 1e-4f);  // Depth mismatch.
     EXPECT_FLOAT_EQ(values[2], 0.0f);       // Sky has no history depth.
     EXPECT_FLOAT_EQ(values[3], 1.0f);       // Sky has no occlusion.
     EXPECT_GE(values[4], 0.0f);
     EXPECT_LT(values[4], values[5]);      // The nearer ledge occludes the back plane.
-    EXPECT_NEAR(values[6], 0.445833f, 1e-4f); // Filters the neighbor on the same plane and rejects the brighter ledge.
+    EXPECT_NEAR(values[6], 0.445833f, 2.0f / 4096.0f); // Two FP16 writes through resolve and filtering.
     EXPECT_FLOAT_EQ(values[7], 0.0f);
+    EXPECT_FLOAT_EQ(values[8], 0.0f); // A black neighborhood clips even a sub-epsilon positive history.
+    EXPECT_FLOAT_EQ(values[11] * values[11], 262144.0f);
 }
 
 extern void initWindowClass();
@@ -2630,8 +2684,8 @@ TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
         } probe = { context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
                                                                     .sourceDirectory = DirectoryOtherFiles,
                                                                     .pFileName = "RenderViewTests.slang" } }),
-                    context.CreateBuffer({ .Size = 8,
-                                           .ElementCount = 2,
+                    context.CreateBuffer({ .Size = 12,
+                                           .ElementCount = 3,
                                            .StructStride = 4,
                                            .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                            .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
@@ -2648,26 +2702,42 @@ TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
                                                   cmd.Dispatch(1, 1, 1,
                                                                { .buffers = { frame.Buffer }, .storageBuffers = { &probe.Results } });
                                               } };
-        const hz::GPUBuffer readback = context.CreateBuffer({ .Size = 8,
+        const hz::GPUBuffer readback = context.CreateBuffer({ .Size = 12,
                                                               .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                               .StartState = RESOURCE_STATE_COPY_DEST,
                                                               .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-        const auto          expectSize = [&](uint32_t width, uint32_t height)
+        const auto          expectView = [&](uint32_t width, uint32_t height, float preExposure)
         {
             hz::CommandList& cmd = context.AcquireCommandList();
-            cmd.CopyBuffer(readback, 0, probe.Results, 0, 8);
+            cmd.CopyBuffer(readback, 0, probe.Results, 0, 12);
             context.Wait(context.Submit(cmd));
             const uint32_t* dimensions = static_cast<const uint32_t*>(readback.Get()->pCpuMappedAddress);
             EXPECT_EQ(dimensions[0], width);
             EXPECT_EQ(dimensions[1], height);
+            EXPECT_NEAR(std::bit_cast<float>(dimensions[2]), preExposure, 1e-3f);
         };
         EXPECT_TRUE(hz::RenderSceneViews(*renderer, views, 1.0f / 60, probeView));
-        expectSize(1280, 720);
+        expectView(1280, 720, 1.0f);
         const hz::RenderView windowViews[] = { views[0], { .Camera = view.Camera } };
         EXPECT_TRUE(hz::RenderSceneViews(*renderer, windowViews, 1.0f / 60, probeView));
-        expectSize(900, 600);
+        expectView(900, 600, 1.0f);
         EXPECT_TRUE(hz::RenderSceneView(*renderer, views[0], 1.0f / 60, probeView));
-        expectSize(256, 192);
+        // This dark view has a completed measurement at the histogram floor (2^-10).
+        expectView(256, 192, 0.18f * 1024.0f);
+        const hz::RenderView cut = { .Camera = view.Camera, .Target = &thumbnail };
+        EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60, probeView));
+        expectView(256, 192, 1.0f);
+        if (context.SupportsRayTracing())
+        {
+            hz::CVar* hybrid = hz::GetCVar("r.RayTracing.HybridReflections");
+            ASSERT_NE(hybrid, nullptr);
+            const bool previous = hybrid->GetBool();
+            EXPECT_TRUE(hybrid->Set(true));
+            // Store the packed scene color, then consume its history with the next frame's exposure.
+            EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
+            EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
+            EXPECT_TRUE(hybrid->Set(previous));
+        }
         context.WaitIdle();
         hz::ExitSceneRenderer(renderer);
     }

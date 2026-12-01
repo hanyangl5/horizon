@@ -82,7 +82,7 @@ HybridReflections::HybridReflections(hz::RenderContext& Context): Context(Contex
                                                                            .sourceSize = sizeof(Hsr_apply_reflections),
                                                                            .pEntryPoint = "ps_main" } },
                                                              .language = hz::ShaderLanguage::DXIL },
-                                             .colorTargets = { { .Format = DeferredLighting::ColorFormat } },
+                                             .colorTargets = { { .Format = ResultFormat } },
                                              .Name = "HSR.Apply" });
     Clamp = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
@@ -204,6 +204,7 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
     Info.mip_count = Hierarchy[Curr].GetMipLevels() - 1;
     Info.spd_group_count = NX * NY;
     Info.reset = Reset;
+    Info.inv_previous_pre_exposure = View.Camera.InvPreviousPreExposure;
     Info.hsr_mask = HSR_FLAGS_USE_HIT_COUNTER | HSR_FLAGS_USE_SCREEN_SPACE | HSR_FLAGS_APPLY_REFLECTIONS;
     if (Tlas != UINT32_MAX)
     {
@@ -330,7 +331,7 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Sample(11, &Noise);
         P.Sample(12, G.BaseColorMetallic);
         P.Sample(15, Light.ShadowMap);
-        P.Bind.Srv[20] = Materials.GetSrvIndex();
+        P.Bind.Srv[20] = Materials.IsValid() ? Materials.GetSrvIndex() : UINT32_MAX;
         P.Bind.Srv[21] = Draws.Index;
         P.Bind.Srv[22] = P.Resources.Read(Light.LightingFrame);
         P.Resources.Read(Light.LocalLights);

@@ -29,8 +29,7 @@ float3 FromYCoCg(float3 Color)
 float3 ClampHistory(float3 History, float3 Filtered, float3 NeighborMin, float3 NeighborMax)
 {
     const float3 Delta = Filtered - History;
-    const float3 Direction = select(abs(Delta) < (1.0 / 65536.0), 1.0 / 65536.0, Delta);
-    const float3 Enter = min((NeighborMin - History) / Direction, (NeighborMax - History) / Direction);
+    const float3 Enter = (clamp(History, NeighborMin, NeighborMax) - History) / select(Delta == 0.0, 1.0, Delta);
     return lerp(History, Filtered, saturate(max(Enter.x, max(Enter.y, Enter.z))));
 }
 
@@ -44,6 +43,8 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
     const int2 Pixel = clamp(int2(floor(CurrentUV * float2(Size))), int2(0), int2(Size) - 1);
     const float DeviceDepth = Depth.Load(int3(Pixel, 0));
     const float3 Filtered = max(Current.SampleLevel(Sampler, CurrentUV, 0).rgb, 0.0);
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    const FrameData Frame = Frames[0];
 
     // Sky and OIT pixels don't have reliable motion vectors. Keep them out of the opaque history.
     bool Reactive = DeviceDepth >= 1.0;
@@ -52,19 +53,19 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
         Texture2D<float4> Opaque = ResourceDescriptorHeap[OpaqueIndex];
         const float3 OpaqueColor = Opaque.SampleLevel(Sampler, CurrentUV, 0).rgb;
         const float3 Difference = abs(Filtered - OpaqueColor);
-        Reactive = Reactive || max(Difference.r, max(Difference.g, Difference.b)) > 0.01 * max(1.0, ToYCoCg(Filtered).x);
+        Reactive = Reactive || max(Difference.r, max(Difference.g, Difference.b)) > 0.01 * max(Frame.PreExposure, ToYCoCg(Filtered).x);
     }
     if (Reactive)
     {
         return float4(Filtered, 0.0);
     }
 
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
-    const FrameData Frame = Frames[0];
     const float2 DepthUV = (float2(Pixel) + 0.5) / float2(Size);
     const float3 Position = ReconstructWorldPosition(DepthUV, DeviceDepth, Frame.InverseViewProjection);
     const float ViewDepth = mul(Frame.ViewProjection, float4(Position, 1.0)).w;
-    const float4 CurrentResult = float4(Filtered, ViewDepth);
+    // Square-root depth keeps distant geometry representable in the FP16 history alpha.
+    const float EncodedDepth = sqrt(max(ViewDepth, 0.0));
+    const float4 CurrentResult = float4(Filtered, EncodedDepth);
     if (HistoryIndex == INVALID_TEXTURE)
     {
         return CurrentResult;
@@ -97,7 +98,7 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
         const int2 Offset = int2(I & 1, I >> 1);
         const int2 Tap = clamp(Base + Offset, int2(0), int2(Size) - 1);
         const float4 History = HistoryTexture.Load(int3(Tap, 0));
-        if (History.a > 0.0 && abs(History.a - PreviousClip.w) <= max(0.01, PreviousClip.w * 0.02))
+        if (History.a > 0.0 && abs(History.a * History.a - PreviousClip.w) <= max(0.01, PreviousClip.w * 0.02))
         {
             const float2 Bilinear = lerp(1.0 - Fraction, Fraction, float2(Offset));
             const float Weight = Bilinear.x * Bilinear.y;
@@ -123,8 +124,9 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
             Maximum = max(Maximum, Color);
         }
     }
-    const float3 History = ClampHistory(ToYCoCg(HistorySum / HistoryWeight), FilteredYCoCg, Minimum, Maximum);
-    return float4(max(FromYCoCg(lerp(History, FilteredYCoCg, 0.1)), 0.0), ViewDepth);
+    const float3 History = ClampHistory(ToYCoCg(HistorySum * (Frame.PreExposure * Frame.InvPreviousPreExposure / HistoryWeight)),
+                                        FilteredYCoCg, Minimum, Maximum);
+    return float4(max(FromYCoCg(lerp(History, FilteredYCoCg, 0.1)), 0.0), EncodedDepth);
 }
 
 

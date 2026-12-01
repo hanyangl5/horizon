@@ -33,7 +33,7 @@ float IntegrateHorizon(float2 Horizons, float3 Axis, float3 View, float3 Normal)
 [numthreads(16, 16, 1)]
 void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 {
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<unorm float> Output = ResourceDescriptorHeap[OutputIndex];
     uint2 OutputSize;
     Output.GetDimensions(OutputSize.x, OutputSize.y);
     if (any(DispatchId.xy >= OutputSize))
@@ -97,14 +97,14 @@ void CSMain(uint3 DispatchId : SV_DispatchThreadID)
         const float Unoccluded = IntegrateHorizon(float2(-1.0, -1.0), Axis, View, Normal);
         Occlusion += max(0.0, Unoccluded - IntegrateHorizon(Horizons, Axis, View, Normal));
     }
-    Output[DispatchId.xy] = float4((1.0 - saturate(Occlusion / float(DirectionCount))).xxx, 1.0);
+    Output[DispatchId.xy] = 1.0 - saturate(Occlusion / float(DirectionCount));
 }
 
 [numthreads(16, 16, 1)]
 void BlurMain(uint3 DispatchId : SV_DispatchThreadID)
 {
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
-    Texture2D<float4> Source = ResourceDescriptorHeap[SourceIndex];
+    RWTexture2D<unorm float> Output = ResourceDescriptorHeap[OutputIndex];
+    Texture2D<float> Source = ResourceDescriptorHeap[SourceIndex];
     Texture2D<float> Depth = ResourceDescriptorHeap[DepthIndex];
     Texture2D<float4> Normals = ResourceDescriptorHeap[NormalIndex];
     uint2 Size;
@@ -142,10 +142,10 @@ void BlurMain(uint3 DispatchId : SV_DispatchThreadID)
             const float2 Bilinear = lerp(1.0 - Fraction, Fraction, float2(Offset));
             const float RelativeDepth = abs(TapDepth - DeviceDepth) / max(1.0 - DeviceDepth, 1e-5);
             const float Weight = Bilinear.x * Bilinear.y * exp(-64.0 * RelativeDepth) * Pow4(saturate(dot(Normal, TapNormal)));
-            Sum += Source.Load(int3(Tap, 0)).r * Weight;
+            Sum += Source.Load(int3(Tap, 0)) * Weight;
             WeightSum += Weight;
         }
     }
     const float AO = WeightSum > 1e-4 ? Sum / WeightSum : 1.0;
-    Output[Pixel] = float4(AO.xxx, 1.0);
+    Output[Pixel] = AO;
 }
