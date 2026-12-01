@@ -1,7 +1,7 @@
 cbuffer RootConstant0
 {
-    uint MaskIndex;
-    uint SamplerIndex;
+    uint MaskSrv;
+    uint LinearSampler;
     float2 Jitter;
     uint OutputMode;
     uint EncodeSRGB;
@@ -23,8 +23,8 @@ OutlineVertex VSMain(uint Id : SV_VertexID)
 
 float4 PSMain(OutlineVertex Input) : SV_Target0
 {
-    Texture2D<float> Mask = ResourceDescriptorHeap[MaskIndex];
-    SamplerState ClampSampler = SamplerDescriptorHeap[SamplerIndex];
+    Texture2D<float> Mask = ResourceDescriptorHeap[MaskSrv];
+    SamplerState ClampSampler = SamplerDescriptorHeap[LinearSampler];
     const float2 UV = Input.UV + Jitter;
     const float Center = Mask.SampleLevel(ClampSampler, UV, 0);
     if (Center == 0.0)

@@ -15,9 +15,9 @@ struct LightingFrameData
     uint     ShadowFilterRadius;
     // Applied after denoising so the filters average linear occlusion.
     float    RTAOPower;
-    uint     LocalLightsIndex;
+    uint     LocalLightsSrv;
     uint     LocalLightCount;
-    uint     ActiveLocalLightsIndex;
+    uint     ActiveLocalLightsSrv;
     float4   EnvironmentTint;
     float MainSpecularScale;
     uint MainExcludedPasses;
@@ -26,6 +26,6 @@ struct LightingFrameData
     float4 ClusterLightingClipW;
     float  ClusterLightingBinScale;
     uint   ClusterLightingTilesX;
-    uint   ClusterLightingTileLightBitMasksIndex;
-    uint   ClusterLightingZBinsIndex;
+    uint   ClusterLightingTileLightBitMasksSrv;
+    uint   ClusterLightingZBinsSrv;
 };

@@ -8,14 +8,14 @@
 
 struct LightingBindings
 {
-    uint ShadowMap;
+    uint ShadowMapSrv;
     uint ShadowComparisonSampler;
-    uint Environment;
-    uint Irradiance;
-    uint BrdfLut;
+    uint EnvironmentSrv;
+    uint IrradianceSrv;
+    uint BrdfLutSrv;
     uint EnvironmentSampler;
-    uint RtShadowAO;
-    uint RtReflection;
+    uint RtShadowAOSrv;
+    uint RtReflectionSrv;
 };
 
 struct FIndirectLighting
@@ -38,7 +38,7 @@ float3 PBRFresnel(float3 F0, float CosTheta)
 
 float ShadowVisibility(float3 WorldPosition, LightingFrameData Light, LightingBindings Bindings)
 {
-    if (Light.ShadowEnabled == 0 || Bindings.ShadowMap == 0xffffffffu || Bindings.ShadowComparisonSampler == 0xffffffffu)
+    if (Light.ShadowEnabled == 0 || Bindings.ShadowMapSrv == 0xffffffffu || Bindings.ShadowComparisonSampler == 0xffffffffu)
     {
         return 1.0;
     }
@@ -53,7 +53,7 @@ float ShadowVisibility(float3 WorldPosition, LightingFrameData Light, LightingBi
     {
         return 1.0;
     }
-    Texture2D<float>       Map = ResourceDescriptorHeap[Bindings.ShadowMap];
+    Texture2D<float>       Map = ResourceDescriptorHeap[Bindings.ShadowMapSrv];
     SamplerComparisonState ShadowComparisonSampler = SamplerDescriptorHeap[Bindings.ShadowComparisonSampler];
     uint                   Width;
     uint                   Height;
@@ -86,20 +86,20 @@ FIndirectLighting EvaluateIndirectLighting(float3 DiffuseColor, float3 SpecularC
 
     const float3 Intensity = max(Light.EnvironmentIntensity, 0.0) * Light.EnvironmentTint.rgb;
     SamplerState Sampler = SamplerDescriptorHeap[Bindings.EnvironmentSampler];
-    const bool HasIrradiance = Bindings.Irradiance != 0xffffffffu;
-    if (HasIrradiance || Bindings.Environment != 0xffffffffu)
+    const bool HasIrradiance = Bindings.IrradianceSrv != 0xffffffffu;
+    if (HasIrradiance || Bindings.EnvironmentSrv != 0xffffffffu)
     {
-        TextureCube<float4> DiffuseEnvironment = ResourceDescriptorHeap[HasIrradiance ? Bindings.Irradiance : Bindings.Environment];
+        TextureCube<float4> DiffuseEnvironment = ResourceDescriptorHeap[HasIrradiance ? Bindings.IrradianceSrv : Bindings.EnvironmentSrv];
         const float3        Sky = float3(-N.x, N.y, -N.z);
         const float3        Irradiance = DiffuseEnvironment.SampleLevel(Sampler, Sky, HasIrradiance ? 0 : Light.EnvironmentMipCount - 1).rgb;
         // The irradiance map stores the diffuse convolution (E / pi).
         Lighting.Diffuse = (1.0 - Fresnel) * DiffuseColor * Irradiance * saturate(AO) * Intensity;
     }
-    if (ComputeSpecularIBL && Bindings.Environment != 0xffffffffu && Bindings.BrdfLut != 0xffffffffu)
+    if (ComputeSpecularIBL && Bindings.EnvironmentSrv != 0xffffffffu && Bindings.BrdfLutSrv != 0xffffffffu)
     {
         const float3        R = reflect(-V, N);
-        TextureCube<float4> Environment = ResourceDescriptorHeap[Bindings.Environment];
-        Texture2D<float4>   BrdfLut = ResourceDescriptorHeap[Bindings.BrdfLut];
+        TextureCube<float4> Environment = ResourceDescriptorHeap[Bindings.EnvironmentSrv];
+        Texture2D<float4>   BrdfLut = ResourceDescriptorHeap[Bindings.BrdfLutSrv];
         const float         Lod = Roughness * float(max(Light.EnvironmentMipCount, 1u) - 1u);
         const float3        Radiance = Environment.SampleLevel(Sampler, float3(-R.x, R.y, -R.z), Lod).rgb;
         // The LUT already integrates the Fresnel and cosine terms.

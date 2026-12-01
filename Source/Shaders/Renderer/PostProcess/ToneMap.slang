@@ -3,10 +3,10 @@
 
 cbuffer RootConstant0
 {
-    uint  SceneColorIndex;
-    uint  AdaptedLuminanceIndex;
-    uint  BloomIndex;
-    uint  SamplerIndex;
+    uint  SceneColorSrv;
+    uint  AdaptedLuminanceSrv;
+    uint  BloomSrv;
+    uint  LinearSampler;
     uint  ToneMapping;
     float Exposure;
     float BloomStrength;
@@ -94,10 +94,10 @@ float3 PBRNeutralToneMapping(float3 Color, float StartCompression, float Desatur
 [shader("fragment")]
 float4 PSMain(PostToneInput Input): SV_Target0
 {
-    Texture2D<float4> SceneColor = ResourceDescriptorHeap[SceneColorIndex];
-    Texture2D<float>  Luminance = ResourceDescriptorHeap[AdaptedLuminanceIndex];
-    Texture2D<float4> Bloom = ResourceDescriptorHeap[BloomIndex];
-    SamplerState      ClampSampler = SamplerDescriptorHeap[SamplerIndex];
+    Texture2D<float4> SceneColor = ResourceDescriptorHeap[SceneColorSrv];
+    Texture2D<float>  Luminance = ResourceDescriptorHeap[AdaptedLuminanceSrv];
+    Texture2D<float4> Bloom = ResourceDescriptorHeap[BloomSrv];
+    SamplerState      ClampSampler = SamplerDescriptorHeap[LinearSampler];
     float3            Color = SceneColor.SampleLevel(ClampSampler, Input.Uv, 0).rgb;
     float3            BloomColor = float3(0.0);
     if (BloomStrength > 0.0)

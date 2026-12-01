@@ -20,9 +20,9 @@ float2 DenoisePreviousPixel(FrameData Frame, int2 Source, int2 Size, uint2 Sourc
     }
 
     float2 PreviousUV = Clip.xy / Clip.w * float2(0.5, -0.5) + 0.5;
-    if (MotionIndex != INVALID_TEXTURE)
+    if (MotionSrv != INVALID_TEXTURE)
     {
-        Texture2D<float4> Motion = ResourceDescriptorHeap[MotionIndex];
+        Texture2D<float4> Motion = ResourceDescriptorHeap[MotionSrv];
         const float2 Packed = DecodeMotionVector(Motion.Load(int3(Source, 0)).rgb);
         const float2 Camera = SourceUV - PreviousUV;
         const float2 Velocity = select(abs(Packed - Camera) <= (1.0 / 4095.0 + 1e-6), Camera, Packed);
@@ -43,8 +43,8 @@ bool SampleReprojectedHistory(FrameData Frame, int2 Source, int2 Size, uint2 Sou
         return false;
     }
 
-    Texture2D<float4> HistoryTexture = ResourceDescriptorHeap[HistoryIndex];
-    Texture2D<float> PreviousDepth = ResourceDescriptorHeap[PreviousDepthIndex];
+    Texture2D<float4> HistoryTexture = ResourceDescriptorHeap[HistorySrv];
+    Texture2D<float> PreviousDepth = ResourceDescriptorHeap[PreviousDepthSrv];
     const int2 Base = int2(floor(PreviousPixel));
     const float2 Fraction = PreviousPixel - float2(Base);
     float WeightSum = 0.0;

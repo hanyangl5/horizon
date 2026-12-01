@@ -4,11 +4,11 @@
 
 cbuffer RootConstant0
 {
-    uint FrameIndex;
-    uint DepthIndex;
-    uint NormalIndex;
-    uint SourceIndex;
-    uint OutputIndex;
+    uint FrameDataSrv;
+    uint DepthSrv;
+    uint NormalSrv;
+    uint SourceSrv;
+    uint OutputUav;
     float Radius;
 };
 
@@ -33,7 +33,7 @@ float IntegrateHorizon(float2 Horizons, float3 Axis, float3 View, float3 Normal)
 [numthreads(16, 16, 1)]
 void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 {
-    RWTexture2D<unorm float> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<unorm float> Output = ResourceDescriptorHeap[OutputUav];
     uint2 OutputSize;
     Output.GetDimensions(OutputSize.x, OutputSize.y);
     if (any(DispatchId.xy >= OutputSize))
@@ -41,9 +41,9 @@ void CSMain(uint3 DispatchId : SV_DispatchThreadID)
         return;
     }
 
-    Texture2D<float> Depth = ResourceDescriptorHeap[DepthIndex];
-    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalIndex];
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    Texture2D<float> Depth = ResourceDescriptorHeap[DepthSrv];
+    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalSrv];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
     uint2 Size;
     Depth.GetDimensions(Size.x, Size.y);
     const int2 Pixel = int2(min(DispatchId.xy * 2 + 1, Size - 1));
@@ -103,10 +103,10 @@ void CSMain(uint3 DispatchId : SV_DispatchThreadID)
 [numthreads(16, 16, 1)]
 void BlurMain(uint3 DispatchId : SV_DispatchThreadID)
 {
-    RWTexture2D<unorm float> Output = ResourceDescriptorHeap[OutputIndex];
-    Texture2D<float> Source = ResourceDescriptorHeap[SourceIndex];
-    Texture2D<float> Depth = ResourceDescriptorHeap[DepthIndex];
-    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalIndex];
+    RWTexture2D<unorm float> Output = ResourceDescriptorHeap[OutputUav];
+    Texture2D<float> Source = ResourceDescriptorHeap[SourceSrv];
+    Texture2D<float> Depth = ResourceDescriptorHeap[DepthSrv];
+    Texture2D<float4> Normals = ResourceDescriptorHeap[NormalSrv];
     uint2 Size;
     Output.GetDimensions(Size.x, Size.y);
     if (any(DispatchId.xy >= Size))

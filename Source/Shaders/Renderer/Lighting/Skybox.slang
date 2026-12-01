@@ -3,9 +3,9 @@
 
 cbuffer RootConstant0
 {
-    uint  FrameIndex;
-    uint  EnvironmentIndex;
-    uint  SamplerIndex;
+    uint  FrameDataSrv;
+    uint  EnvironmentSrv;
+    uint  EnvironmentSampler;
     float Intensity;
     float4 Tint;
     float4 Reserved; // EnvironmentPass uploads 12 root constants.
@@ -25,7 +25,7 @@ struct PSInput
 
 PSInput VSMain(uint VertexId : SV_VertexID)
 {
-    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameIndex];
+    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameDataSrv];
     int                         Idx = Indices[VertexId];
     PSInput                     Output;
     // Center the cube on the eye to discard view translation while preserving camera rotation.
@@ -37,9 +37,9 @@ PSInput VSMain(uint VertexId : SV_VertexID)
 
 float4 PSMain(PSInput Input): SV_Target0
 {
-    TextureCube<float4> Environment = ResourceDescriptorHeap[EnvironmentIndex];
-    SamplerState        SurfaceSampler = SamplerDescriptorHeap[SamplerIndex];
+    TextureCube<float4> Environment = ResourceDescriptorHeap[EnvironmentSrv];
+    SamplerState        SurfaceSampler = SamplerDescriptorHeap[EnvironmentSampler];
     float3              Sky = float3(-Input.Dir.x, Input.Dir.y, -Input.Dir.z);
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
     return float4(Environment.Sample(SurfaceSampler, Sky).rgb * (max(Intensity, 0.0) * Frames[0].PreExposure) * Tint.rgb, 1);
 }

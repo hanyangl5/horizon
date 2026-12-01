@@ -13,10 +13,10 @@ struct RayPayload
 [shader("raygeneration")]
 void rayGenMain()
 {
-    RWTexture2D<float4>         Output = ResourceDescriptorHeap[OutputIndex];
-    Texture2D<float>            DepthTexture = ResourceDescriptorHeap[DepthIndex];
-    Texture2D<float4>           Normals = ResourceDescriptorHeap[NormalIndex];
-    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameIndexBuffer];
+    RWTexture2D<float4>         Output = ResourceDescriptorHeap[OutputUav];
+    Texture2D<float>            DepthTexture = ResourceDescriptorHeap[DepthSrv];
+    Texture2D<float4>           Normals = ResourceDescriptorHeap[NormalSrv];
+    StructuredBuffer<FrameData> Frame = ResourceDescriptorHeap[FrameDataSrv];
     uint                        Width;
     uint                        Height;
     DepthTexture.GetDimensions(Width, Height);
@@ -27,12 +27,12 @@ void rayGenMain()
     int2   DepthSize = int2(Width, Height);
     int2   SourcePixel = RTSourcePixel(int2(Pixel), int2(Size), DepthSize);
     float  Depth = DepthTexture.Load(int3(SourcePixel, 0));
-    if (Depth >= 1.0 || TlasIndex == INVALID_TEXTURE)
+    if (Depth >= 1.0 || TlasSrv == INVALID_TEXTURE)
     {
         Output[Pixel] = float4(0.0);
         return;
     }
-    RaytracingAccelerationStructure Scene = ResourceDescriptorHeap[TlasIndex];
+    RaytracingAccelerationStructure Scene = ResourceDescriptorHeap[TlasSrv];
     float2                          SourceUV = (float2(SourcePixel) + 0.5) / float2(DepthSize);
     float4                          G1 = Normals.Load(int3(SourcePixel, 0));
     float3                          N = DecodeOctNormal(G1.xy);
@@ -57,7 +57,7 @@ void rayGenMain()
         }
 
         float2 Random;
-        Texture2D<float2> BlueNoise = ResourceDescriptorHeap[BlueNoiseIndex];
+        Texture2D<float2> BlueNoise = ResourceDescriptorHeap[BlueNoiseSrv];
         Random = clamp(GetBlueNoiseVec2(BlueNoise, Pixel, FrameNumber), 0.5 / 65536.0, 1.0 - 0.5 / 65536.0);
 
         const float Alpha = max(Pow2(Roughness), sqrt(2e-6));
@@ -91,13 +91,13 @@ void missMain(inout RayPayload Payload)
 {
     Payload.Color = 0;
     Payload.Depth = 0xff;
-    if (EnvironmentIndex == INVALID_TEXTURE || EnvironmentSamplerIndex == INVALID_TEXTURE)
+    if (EnvironmentSrv == INVALID_TEXTURE || EnvironmentSampler == INVALID_TEXTURE)
     {
         return;
     }
-    StructuredBuffer<LightingFrameData> Light = ResourceDescriptorHeap[LightingIndex];
-    TextureCube<float4>                 Environment = ResourceDescriptorHeap[EnvironmentIndex];
-    SamplerState                        Sampler = SamplerDescriptorHeap[EnvironmentSamplerIndex];
+    StructuredBuffer<LightingFrameData> Light = ResourceDescriptorHeap[LightingFrameSrv];
+    TextureCube<float4>                 Environment = ResourceDescriptorHeap[EnvironmentSrv];
+    SamplerState                        Sampler = SamplerDescriptorHeap[EnvironmentSampler];
     float3                              Direction = WorldRayDirection();
     Payload.Color =
         Environment.SampleLevel(Sampler, float3(-Direction.x, Direction.y, -Direction.z), 0).rgb * max(Light[0].EnvironmentIntensity, 0.0) * Light[0].EnvironmentTint.rgb;
@@ -129,9 +129,9 @@ void closestHitMain(inout RayPayload Payload, BuiltInTriangleIntersectionAttribu
     const float3 HitPosition =
         RTOffsetHitPosition(mul(ObjectToWorld3x4(), float4(P0 * Bary.x + P1 * Bary.y + P2 * Bary.z, 1.0)), GeometricNormal);
     float2            UV = InterpolateRTUV(Draw, Indices, Attributes.barycentrics);
-    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
+    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
     GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Draw.Material * sizeof(GpuMaterialData));
-    SamplerState      Sampler = SamplerDescriptorHeap[SamplerIndex];
+    SamplerState      Sampler = SamplerDescriptorHeap[MaterialSampler];
     float3            BaseColor = Material.BaseColorFactor.rgb;
     if (Material.BaseColorTexture != INVALID_TEXTURE)
     {
@@ -153,12 +153,12 @@ void closestHitMain(inout RayPayload Payload, BuiltInTriangleIntersectionAttribu
         Texture2D<float4> Texture = ResourceDescriptorHeap[NonUniformResourceIndex(Material.EmissiveTexture)];
         Emissive *= Texture.SampleLevel(Sampler, UV, 0).rgb;
     }
-    StructuredBuffer<LightingFrameData> Light = ResourceDescriptorHeap[LightingIndex];
+    StructuredBuffer<LightingFrameData> Light = ResourceDescriptorHeap[LightingFrameSrv];
     float3                              L = -normalize(Light[0].LightDirection.xyz);
     float                               Visibility = 1.0;
     if (ShadowsEnabled != 0)
     {
-        RaytracingAccelerationStructure Scene = ResourceDescriptorHeap[TlasIndex];
+        RaytracingAccelerationStructure Scene = ResourceDescriptorHeap[TlasSrv];
         RayDesc                         Ray = { HitPosition, 0.0, L, 1e4 };
         Visibility = dot(GeometricNormal, L) > 0.0 ? TraceRTShadow(Scene, Ray, AlphaTestMethod != 0) : 0.0;
     }
@@ -174,7 +174,7 @@ void closestHitMain(inout RayPayload Payload, BuiltInTriangleIntersectionAttribu
 void anyHitFoliage(inout RayPayload Payload, in BuiltInTriangleIntersectionAttributes Attribs)
 {
     GpuDrawData Mesh = LoadRTDraw(InstanceID());
-    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
+    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
     GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Mesh.Material * sizeof(GpuMaterialData));
     float             Alpha = SampleRayTracingAlpha(Mesh, Material, PrimitiveIndex(), Attribs.barycentrics);
     if (Alpha < Material.AlphaCutoff)

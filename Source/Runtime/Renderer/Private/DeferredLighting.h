@@ -22,9 +22,9 @@ struct alignas(16) LightingFrameData
     float                  MainDiffuseScale = 1;
     uint32_t               ShadowFilterRadius = 0;
     float                  RTAOPower = 1;
-    uint32_t               LocalLightsIndex = UINT32_MAX;
+    uint32_t               LocalLightsSrv = UINT32_MAX;
     uint32_t               LocalLightCount = 0;
-    uint32_t               ActiveLocalLightsIndex = UINT32_MAX;
+    uint32_t               ActiveLocalLightsSrv = UINT32_MAX;
     Vector4                EnvironmentTint = Vector4(1.0f);
     float                  MainSpecularScale = 1;
     uint32_t               MainExcludedPasses = 0;
@@ -33,8 +33,8 @@ struct alignas(16) LightingFrameData
     Vector4                ClusterLightingClipW = Vector4(0.0f);
     float                  ClusterLightingBinScale = 0;
     uint32_t               ClusterLightingTilesX = 0;
-    uint32_t               ClusterLightingTileLightBitMasksIndex = UINT32_MAX;
-    uint32_t               ClusterLightingZBinsIndex = UINT32_MAX;
+    uint32_t               ClusterLightingTileLightBitMasksSrv = UINT32_MAX;
+    uint32_t               ClusterLightingZBinsSrv = UINT32_MAX;
 };
 static_assert(sizeof(LightingFrameData) == 208);
 

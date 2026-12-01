@@ -3,14 +3,14 @@
 
 cbuffer RootConstant0
 {
-    uint CurrentIndex;
-    uint OpaqueIndex;
-    uint DepthIndex;
-    uint MotionIndex;
-    uint FrameIndex;
-    uint HistoryIndex;
-    uint OutputIndex;
-    uint SamplerIndex;
+    uint CurrentSrv;
+    uint OpaqueSrv;
+    uint DepthSrv;
+    uint MotionSrv;
+    uint FrameDataSrv;
+    uint HistorySrv;
+    uint OutputUav;
+    uint LinearSampler;
     float2 Jitter;
     float2 PreviousJitter;
 };
@@ -35,22 +35,22 @@ float3 ClampHistory(float3 History, float3 Filtered, float3 NeighborMin, float3 
 
 float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
 {
-    Texture2D<float4> Current = ResourceDescriptorHeap[CurrentIndex];
-    Texture2D<float> Depth = ResourceDescriptorHeap[DepthIndex];
-    SamplerState Sampler = SamplerDescriptorHeap[SamplerIndex];
+    Texture2D<float4> Current = ResourceDescriptorHeap[CurrentSrv];
+    Texture2D<float> Depth = ResourceDescriptorHeap[DepthSrv];
+    SamplerState Sampler = SamplerDescriptorHeap[LinearSampler];
     const float2 UV = (float2(Thread) + 0.5) / float2(Size);
     const float2 CurrentUV = UV + Jitter;
     const int2 Pixel = clamp(int2(floor(CurrentUV * float2(Size))), int2(0), int2(Size) - 1);
     const float DeviceDepth = Depth.Load(int3(Pixel, 0));
     const float3 Filtered = max(Current.SampleLevel(Sampler, CurrentUV, 0).rgb, 0.0);
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
     const FrameData Frame = Frames[0];
 
     // Sky and OIT pixels don't have reliable motion vectors. Keep them out of the opaque history.
     bool Reactive = DeviceDepth >= 1.0;
-    if (OpaqueIndex != INVALID_TEXTURE)
+    if (OpaqueSrv != INVALID_TEXTURE)
     {
-        Texture2D<float4> Opaque = ResourceDescriptorHeap[OpaqueIndex];
+        Texture2D<float4> Opaque = ResourceDescriptorHeap[OpaqueSrv];
         const float3 OpaqueColor = Opaque.SampleLevel(Sampler, CurrentUV, 0).rgb;
         const float3 Difference = abs(Filtered - OpaqueColor);
         Reactive = Reactive || max(Difference.r, max(Difference.g, Difference.b)) > 0.01 * max(Frame.PreExposure, ToYCoCg(Filtered).x);
@@ -66,7 +66,7 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
     // Square-root depth keeps distant geometry representable in the FP16 history alpha.
     const float EncodedDepth = sqrt(max(ViewDepth, 0.0));
     const float4 CurrentResult = float4(Filtered, EncodedDepth);
-    if (HistoryIndex == INVALID_TEXTURE)
+    if (HistorySrv == INVALID_TEXTURE)
     {
         return CurrentResult;
     }
@@ -76,7 +76,7 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
     {
         return CurrentResult;
     }
-    Texture2D<float4> Motion = ResourceDescriptorHeap[MotionIndex];
+    Texture2D<float4> Motion = ResourceDescriptorHeap[MotionSrv];
     const float2 PackedMotion = DecodeMotionVector(Motion.Load(int3(Pixel, 0)).rgb);
     const float2 CameraMotion = DepthUV - (PreviousClip.xy / PreviousClip.w * float2(0.5, -0.5) + 0.5);
     // Use the exact matrix velocity where it agrees with the 12-bit motion within quantization error.
@@ -87,7 +87,7 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
         return CurrentResult;
     }
 
-    Texture2D<float4> HistoryTexture = ResourceDescriptorHeap[HistoryIndex];
+    Texture2D<float4> HistoryTexture = ResourceDescriptorHeap[HistorySrv];
     const float2 HistoryPixel = PreviousUV * float2(Size) - 0.5;
     const int2 Base = int2(floor(HistoryPixel));
     const float2 Fraction = frac(HistoryPixel);
@@ -133,7 +133,7 @@ float4 ResolveTemporalAA(uint2 Thread, uint2 Size)
 [numthreads(8, 8, 1)]
 void CSMain(uint3 Thread : SV_DispatchThreadID)
 {
-    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputIndex];
+    RWTexture2D<float4> Output = ResourceDescriptorHeap[OutputUav];
     uint2 Size;
     Output.GetDimensions(Size.x, Size.y);
     if (all(Thread.xy < Size))

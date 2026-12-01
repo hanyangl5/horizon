@@ -32,7 +32,7 @@ struct DrawListFilter
     uint32_t RequiredTags = 0;
     // Shadow casters outside the camera frustum still cast, so their list keeps uncullable draws.
     uint32_t FrustumCull = 1;
-    uint32_t CommandsIndex = UINT32_MAX;
+    uint32_t CommandsUav = UINT32_MAX;
 };
 
 struct DrawListID

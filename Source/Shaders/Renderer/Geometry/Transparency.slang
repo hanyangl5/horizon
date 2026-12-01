@@ -7,7 +7,7 @@
 [numthreads(16, 16, 1)]
 void ClearMain(uint3 ID : SV_DispatchThreadID)
 {
-    RWTexture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsIndex];
+    RWTexture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsView];
     uint              Width;
     uint              Height;
     Heads.GetDimensions(Width, Height);
@@ -18,7 +18,7 @@ void ClearMain(uint3 ID : SV_DispatchThreadID)
     Heads[ID.xy] = 0xffffffffu;
     if (all(ID.xy == 0))
     {
-        RWByteAddressBuffer Counters = ResourceDescriptorHeap[OitCounterIndex];
+        RWByteAddressBuffer Counters = ResourceDescriptorHeap[OitCounterUav];
         Counters.Store4(0, 0);
     }
 }
@@ -43,13 +43,13 @@ float4 UnpackFragment(uint2 Packed)
 
 [earlydepthstencil] void PSTransparent(PSInput Input, bool FrontFace : SV_IsFrontFace)
 {
-    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsIndex];
+    ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
     GpuMaterialData   Mat = Materials.Load<GpuMaterialData>(Input.MaterialData.x * sizeof(GpuMaterialData));
     if (Mat.AlphaMode != 2)
     {
         return;
     }
-    SamplerState Sampler = SamplerDescriptorHeap[MaterialSamplerIndex];
+    SamplerState Sampler = SamplerDescriptorHeap[MaterialSampler];
     float4       EmissiveColor = float4(Mat.EmissiveFactor, 0);
     if (Mat.EmissiveTexture != INVALID_TEXTURE)
     {
@@ -77,35 +77,35 @@ float4 UnpackFragment(uint2 Packed)
         }
     }
 
-    StructuredBuffer<FrameData>         Frame = ResourceDescriptorHeap[FrameIndex];
-    StructuredBuffer<LightingFrameData> Lighting = ResourceDescriptorHeap[LightingFrameIndex];
+    StructuredBuffer<FrameData>         Frame = ResourceDescriptorHeap[FrameDataSrv];
+    StructuredBuffer<LightingFrameData> Lighting = ResourceDescriptorHeap[LightingFrameSrv];
     LightingFrameData                   Light = Lighting[0];
     float                               NdotL = saturate(dot(N, -normalize(Light.LightDirection.xyz)));
     // Visibility comes from the shadow map: the ray traced buffer is traced from the opaque surface behind the
     // fragment, so its value describes a different point and would darken glass in front of a shadowed wall.
-    LightingBindings ShadowBindings = { ShadowMapIndex,          ShadowComparisonSamplerIndex, INVALID_TEXTURE, INVALID_TEXTURE, INVALID_TEXTURE,
-                                       EnvironmentSamplerIndex, INVALID_TEXTURE,    INVALID_TEXTURE };
+    LightingBindings ShadowBindings = { ShadowMapSrv,          ShadowComparisonSampler, INVALID_TEXTURE, INVALID_TEXTURE, INVALID_TEXTURE,
+                                       EnvironmentSampler, INVALID_TEXTURE,    INVALID_TEXTURE };
     const float      Visibility = ShadowVisibility(Input.WorldPosition, Light, ShadowBindings);
 
     const float4 F0 = float4(0.04);
     float3       Sky = float3(-N.x, N.y, -N.z);
     float4       Irradiance = float4(0.0);
     float3       ColorRefl = float3(0.0);
-    if (EnvironmentSamplerIndex != INVALID_TEXTURE)
+    if (EnvironmentSampler != INVALID_TEXTURE)
     {
-        SamplerState EnvironmentSampler = SamplerDescriptorHeap[EnvironmentSamplerIndex];
-        if (IrradianceIndex != INVALID_TEXTURE || EnvironmentIndex != INVALID_TEXTURE)
+        SamplerState EnvSampler = SamplerDescriptorHeap[EnvironmentSampler];
+        if (IrradianceSrv != INVALID_TEXTURE || EnvironmentSrv != INVALID_TEXTURE)
         {
-            TextureCube<float4> Texture = ResourceDescriptorHeap[IrradianceIndex != INVALID_TEXTURE ? IrradianceIndex : EnvironmentIndex];
-            Irradiance = Texture.SampleLevel(EnvironmentSampler, Sky, IrradianceIndex != INVALID_TEXTURE ? 0 : Light.EnvironmentMipCount - 1);
+            TextureCube<float4> Texture = ResourceDescriptorHeap[IrradianceSrv != INVALID_TEXTURE ? IrradianceSrv : EnvironmentSrv];
+            Irradiance = Texture.SampleLevel(EnvSampler, Sky, IrradianceSrv != INVALID_TEXTURE ? 0 : Light.EnvironmentMipCount - 1);
         }
-        if (EnvironmentIndex != INVALID_TEXTURE)
+        if (EnvironmentSrv != INVALID_TEXTURE)
         {
-            TextureCube<float4> Texture = ResourceDescriptorHeap[EnvironmentIndex];
+            TextureCube<float4> Texture = ResourceDescriptorHeap[EnvironmentSrv];
             float3              V = normalize(Frame[0].Eye.xyz - Input.WorldPosition);
             float3              Reflection = reflect(V, N);
             Reflection = float3(Reflection.x, -Reflection.y, Reflection.z);
-            ColorRefl = Texture.SampleLevel(EnvironmentSampler, Reflection, 0).rgb * max(Light.EnvironmentIntensity, 0.0) * Light.EnvironmentTint.rgb;
+            ColorRefl = Texture.SampleLevel(EnvSampler, Reflection, 0).rgb * max(Light.EnvironmentIntensity, 0.0) * Light.EnvironmentTint.rgb;
         }
     }
     float4 Diffuse = (Irradiance * max(Light.EnvironmentIntensity, 0.0) * float4(Light.EnvironmentTint.rgb, 1.0) +
@@ -123,16 +123,16 @@ float4 UnpackFragment(uint2 Packed)
     bool  IsTransparent = (Alpha > 0.01) && (Alpha < 0.99);
     if (IsTransparent && !IsHelperLane())
     {
-        RWByteAddressBuffer Counters = ResourceDescriptorHeap[OitCounterIndex];
+        RWByteAddressBuffer Counters = ResourceDescriptorHeap[OitCounterUav];
         uint                Index;
         Counters.InterlockedAdd(0, 1, Index);
         if (Index < OitMaxNodes)
         {
-            RWTexture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsIndex];
+            RWTexture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsView];
             uint              PrevIndex;
             InterlockedExchange(Heads[uint2(Input.Position.xy)], Index, PrevIndex);
             uint2               PackedColor = PackFragment(Color * Frame[0].PreExposure, Alpha);
-            RWByteAddressBuffer Nodes = ResourceDescriptorHeap[OitNodesIndex];
+            RWByteAddressBuffer Nodes = ResourceDescriptorHeap[OitNodesView];
             Nodes.Store4(Index * sizeof(OITNode), uint4(PackedColor, asuint(Input.Position.z), PrevIndex));
         }
         else
@@ -153,7 +153,7 @@ struct TransparentFragment
 [numthreads(8, 8, 1)]
 void ResolveMain(uint3 ID : SV_DispatchThreadID)
 {
-    Texture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsIndex];
+    Texture2D<uint> Heads = ResourceDescriptorHeap[OitHeadsView];
     uint            Width;
     uint            Height;
     Heads.GetDimensions(Width, Height);
@@ -161,7 +161,7 @@ void ResolveMain(uint3 ID : SV_DispatchThreadID)
     {
         return;
     }
-    ByteAddressBuffer   Nodes = ResourceDescriptorHeap[OitNodesIndex];
+    ByteAddressBuffer   Nodes = ResourceDescriptorHeap[OitNodesView];
     TransparentFragment Frags[64];
     uint                NumFragments = 0;
     uint                Idx = Heads.Load(int3(ID.xy, 0));
@@ -177,7 +177,7 @@ void ResolveMain(uint3 ID : SV_DispatchThreadID)
     }
     if (Idx != 0xffffffffu)
     {
-        RWByteAddressBuffer Counters = ResourceDescriptorHeap[OitCounterIndex];
+        RWByteAddressBuffer Counters = ResourceDescriptorHeap[OitCounterUav];
         uint                Ignored;
         Counters.InterlockedAdd(8, 1, Ignored);
     }
@@ -194,7 +194,7 @@ void ResolveMain(uint3 ID : SV_DispatchThreadID)
         Frags[J] = ToInsert;
     }
 
-    Texture2D<float3> Opaque = ResourceDescriptorHeap[OitOpaqueIndex];
+    Texture2D<float3> Opaque = ResourceDescriptorHeap[OitOpaqueSrv];
     float3            Color = Opaque.Load(int3(ID.xy, 0));
     for (uint I = 0; I < NumFragments; I++)
     {
@@ -202,9 +202,9 @@ void ResolveMain(uint3 ID : SV_DispatchThreadID)
     }
     if (OitShowHeatmap > 0 && NumFragments > 0)
     {
-        StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameIndex];
+        StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
         Color = Frames[0].PreExposure * (1.0 + sin(5.0 * OitTime)) * float3(NumFragments + 1, NumFragments + 1, 0) / 16.0;
     }
-    RWTexture2D<float3> Output = ResourceDescriptorHeap[OitOutputIndex];
+    RWTexture2D<float3> Output = ResourceDescriptorHeap[OitOutputUav];
     Output[ID.xy] = Color;
 }

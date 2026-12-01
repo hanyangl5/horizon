@@ -49,8 +49,8 @@ LightInformation HybridLight(uint index)
     }
     else
     {
-        ByteAddressBuffer indices = ResourceDescriptorHeap[frame.ActiveLocalLightsIndex];
-        ByteAddressBuffer lights = ResourceDescriptorHeap[frame.LocalLightsIndex];
+        ByteAddressBuffer indices = ResourceDescriptorHeap[frame.ActiveLocalLightsSrv];
+        ByteAddressBuffer lights = ResourceDescriptorHeap[frame.LocalLightsSrv];
         GpuLightData source = lights.Load<GpuLightData>(indices.Load(4 * (index - 1)) * GpuLightStride);
         light.Type = uint(source.DirectionAndType.w) == 2 ? 1 : 2;
         light.DirectionRange = float4(-source.DirectionAndType.xyz, rcp(source.PositionAndInvRadius.w));

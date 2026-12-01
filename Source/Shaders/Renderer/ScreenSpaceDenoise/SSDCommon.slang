@@ -4,17 +4,17 @@
 
 cbuffer RootConstant0
 {
-    uint  FrameIndex;
-    uint  InputIndex;
-    uint  HistoryIndex;
-    uint  DepthIndex;
-    uint  PreviousDepthIndex;
-    uint  NormalIndex;
-    uint  OutputIndex;
+    uint  FrameDataSrv;
+    uint  InputSrv;
+    uint  HistorySrv;
+    uint  DepthSrv;
+    uint  PreviousDepthSrv;
+    uint  NormalSrv;
+    uint  OutputUav;
     uint  HistoryValid;
     float TemporalAlpha;
     float DepthThreshold;
     float PlaneSigma;
     uint  StepWidth;
-    uint  MotionIndex;
+    uint  MotionSrv;
 };

@@ -2,14 +2,14 @@
 
 struct TemporalAAConstants
 {
-    uint32_t CurrentIndex;
-    uint32_t OpaqueIndex;
-    uint32_t DepthIndex;
-    uint32_t MotionIndex;
-    uint32_t FrameIndex;
-    uint32_t HistoryIndex;
-    uint32_t OutputIndex;
-    uint32_t SamplerIndex;
+    uint32_t CurrentSrv;
+    uint32_t OpaqueSrv;
+    uint32_t DepthSrv;
+    uint32_t MotionSrv;
+    uint32_t FrameDataSrv;
+    uint32_t HistorySrv;
+    uint32_t OutputUav;
+    uint32_t LinearSampler;
     float    JitterX;
     float    JitterY;
     float    PreviousJitterX;
@@ -40,14 +40,14 @@ void TemporalAA::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const h
 {
     hz::DependencyList        Dependencies;
     const TemporalAAConstants Constants = {
-        .CurrentIndex = Dependencies.Sample(Inputs.Color),
-        .OpaqueIndex = Dependencies.Sample(Inputs.Opaque),
-        .DepthIndex = Dependencies.Sample(Inputs.Depth),
-        .MotionIndex = Dependencies.Sample(Inputs.Motion),
-        .FrameIndex = Dependencies.Read(Frame),
-        .HistoryIndex = Dependencies.Sample(Inputs.History),
-        .OutputIndex = Dependencies.Store(&Output),
-        .SamplerIndex = Sampler.GetIndex(),
+        .CurrentSrv = Dependencies.Sample(Inputs.Color),
+        .OpaqueSrv = Dependencies.Sample(Inputs.Opaque),
+        .DepthSrv = Dependencies.Sample(Inputs.Depth),
+        .MotionSrv = Dependencies.Sample(Inputs.Motion),
+        .FrameDataSrv = Dependencies.Read(Frame),
+        .HistorySrv = Dependencies.Sample(Inputs.History),
+        .OutputUav = Dependencies.Store(&Output),
+        .LinearSampler = Sampler.GetIndex(),
         .JitterX = Jitter.X,
         .JitterY = Jitter.Y,
         .PreviousJitterX = PreviousJitter.X,

@@ -4,19 +4,19 @@
 // Mirrors the RootConstant0 block of the denoise shaders field for field.
 struct SSDConstants
 {
-    uint32_t FrameIndex;
-    uint32_t InputIndex;
-    uint32_t HistoryIndex;
-    uint32_t DepthIndex;
-    uint32_t PreviousDepthIndex;
-    uint32_t NormalIndex;
-    uint32_t OutputIndex;
+    uint32_t FrameDataSrv;
+    uint32_t InputSrv;
+    uint32_t HistorySrv;
+    uint32_t DepthSrv;
+    uint32_t PreviousDepthSrv;
+    uint32_t NormalSrv;
+    uint32_t OutputUav;
     uint32_t HistoryValid;
     float    TemporalAlpha;
     float    DepthThreshold;
     float    PlaneSigma;
     uint32_t StepWidth;
-    uint32_t MotionIndex;
+    uint32_t MotionSrv;
 };
 static_assert(sizeof(SSDConstants) == 13 * sizeof(uint32_t));
 
@@ -63,18 +63,18 @@ void ScreenSpaceDenoise::DenoiseShadowAO(hz::CommandList& Commands, hz::BufferSr
     const hz::GPUTexture& PreviousHistory = *Targets.PreviousHistory;
     const hz::GPUTexture& PreviousFrameDepth = *Targets.PreviousFrameDepth;
     SSDConstants          Denoise = {
-                 .FrameIndex = Frame.Index,
-                 .InputIndex = Result.GetSrvIndex(),
-                 .HistoryIndex = PreviousHistory.GetSrvIndex(),
-                 .DepthIndex = GBuffer.Depth->GetSrvIndex(),
-                 .PreviousDepthIndex = PreviousFrameDepth.GetSrvIndex(),
-                 .NormalIndex = GBuffer.NormalMaterial->GetSrvIndex(),
-                 .OutputIndex = History.GetUavIndex(),
+                 .FrameDataSrv = Frame.Index,
+                 .InputSrv = Result.GetSrvIndex(),
+                 .HistorySrv = PreviousHistory.GetSrvIndex(),
+                 .DepthSrv = GBuffer.Depth->GetSrvIndex(),
+                 .PreviousDepthSrv = PreviousFrameDepth.GetSrvIndex(),
+                 .NormalSrv = GBuffer.NormalMaterial->GetSrvIndex(),
+                 .OutputUav = History.GetUavIndex(),
                  .HistoryValid = Targets.HistoryValid && UseHistory,
                  .TemporalAlpha = Settings.TemporalAlpha,
                  .DepthThreshold = Settings.TemporalDepthThreshold,
                  .PlaneSigma = Settings.AtrousPlaneSigma,
-                 .MotionIndex = GBuffer.Motion->GetSrvIndex(),
+                 .MotionSrv = GBuffer.Motion->GetSrvIndex(),
     };
     Commands.SetPipeline(ShadowAOTemporalPipeline);
     Commands.SetRootConstants(Denoise);
@@ -86,8 +86,8 @@ void ScreenSpaceDenoise::DenoiseShadowAO(hz::CommandList& Commands, hz::BufferSr
     const hz::GPUTexture* Passes[] = { &History, &Scratch, &Result };
     for (uint32_t Pass = 0; Pass < 2; ++Pass)
     {
-        Denoise.InputIndex = Passes[Pass]->GetSrvIndex();
-        Denoise.OutputIndex = Passes[Pass + 1]->GetUavIndex();
+        Denoise.InputSrv = Passes[Pass]->GetSrvIndex();
+        Denoise.OutputUav = Passes[Pass + 1]->GetUavIndex();
         Denoise.StepWidth = 1u << Pass;
         Commands.SetPipeline(ShadowAOSpatialPipeline);
         Commands.SetRootConstants(Denoise);
@@ -111,18 +111,18 @@ void ScreenSpaceDenoise::DenoiseReflections(hz::CommandList& Commands, hz::Buffe
     const hz::GPUTexture& ReflectionHistory = *Targets.ReflectionHistory;
     const hz::GPUTexture& PreviousReflectionHistory = *Targets.PreviousReflectionHistory;
     SSDConstants          Denoise = {
-                 .FrameIndex = Frame.Index,
-                 .InputIndex = Reflection.GetSrvIndex(),
-                 .HistoryIndex = PreviousReflectionHistory.GetSrvIndex(),
-                 .DepthIndex = GBuffer.Depth->GetSrvIndex(),
-                 .PreviousDepthIndex = PreviousFrameDepth.GetSrvIndex(),
-                 .NormalIndex = GBuffer.NormalMaterial->GetSrvIndex(),
-                 .OutputIndex = ReflectionHistory.GetUavIndex(),
+                 .FrameDataSrv = Frame.Index,
+                 .InputSrv = Reflection.GetSrvIndex(),
+                 .HistorySrv = PreviousReflectionHistory.GetSrvIndex(),
+                 .DepthSrv = GBuffer.Depth->GetSrvIndex(),
+                 .PreviousDepthSrv = PreviousFrameDepth.GetSrvIndex(),
+                 .NormalSrv = GBuffer.NormalMaterial->GetSrvIndex(),
+                 .OutputUav = ReflectionHistory.GetUavIndex(),
                  .HistoryValid = Targets.ReflectionHistoryValid && Targets.HistoryValid && UseHistory,
                  .TemporalAlpha = Settings.ReflectionTemporalAlpha,
                  .DepthThreshold = Settings.TemporalDepthThreshold,
                  .PlaneSigma = Settings.AtrousPlaneSigma,
-                 .MotionIndex = GBuffer.Motion->GetSrvIndex(),
+                 .MotionSrv = GBuffer.Motion->GetSrvIndex(),
     };
     Commands.SetPipeline(ReflectionTemporalPipeline);
     Commands.SetRootConstants(Denoise);
@@ -130,8 +130,8 @@ void ScreenSpaceDenoise::DenoiseReflections(hz::CommandList& Commands, hz::Buffe
                       { .sampledTextures = { &Reflection, &PreviousReflectionHistory, GBuffer.Depth, &PreviousFrameDepth, GBuffer.Motion },
                         .storageTextures = { &ReflectionHistory },
                         .buffers = { Frame.Buffer } });
-    Denoise.InputIndex = ReflectionHistory.GetSrvIndex();
-    Denoise.OutputIndex = Reflection.GetUavIndex();
+    Denoise.InputSrv = ReflectionHistory.GetSrvIndex();
+    Denoise.OutputUav = Reflection.GetUavIndex();
     Commands.SetPipeline(ReflectionSpatialPipeline);
     Commands.SetRootConstants(Denoise);
     Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16, 1,
@@ -144,7 +144,7 @@ void ScreenSpaceDenoise::DenoiseReflections(hz::CommandList& Commands, hz::Buffe
 void ScreenSpaceDenoise::StoreDepthHistory(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::GPUTexture& Depth,
                                            const hz::GPUTexture& Output)
 {
-    const SSDConstants Constants = { .FrameIndex = Frame.Index, .DepthIndex = Depth.GetSrvIndex(), .OutputIndex = Output.GetUavIndex() };
+    const SSDConstants Constants = { .FrameDataSrv = Frame.Index, .DepthSrv = Depth.GetSrvIndex(), .OutputUav = Output.GetUavIndex() };
     Commands.SetPipeline(DepthHistoryPipeline);
     Commands.SetRootConstants(Constants);
     Commands.Dispatch((Output.GetWidth() + 15) / 16, (Output.GetHeight() + 15) / 16, 1,

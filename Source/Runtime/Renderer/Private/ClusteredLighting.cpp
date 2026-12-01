@@ -1,4 +1,4 @@
-#include "ClusteredLighting.h"
+﻿#include "ClusteredLighting.h"
 #include "DeferredLighting.h"
 #include "RendererConstants.h"
 #include "Profiler/IProfiler.h"
@@ -53,8 +53,8 @@ bool ClusteredLighting::Prepare(LightingFrameData& Frame, hz::FrameUpload& Uploa
     Frame.ClusterLightingClipW = ClipW;
     Frame.ClusterLightingBinScale = CLUSTER_DEPTH_BIN_COUNT / (Camera.Far - Camera.Near);
     Frame.ClusterLightingTilesX = (Camera.Width + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
-    Frame.ClusterLightingTileLightBitMasksIndex = UINT32_MAX;
-    Frame.ClusterLightingZBinsIndex = UINT32_MAX;
+    Frame.ClusterLightingTileLightBitMasksSrv = UINT32_MAX;
+    Frame.ClusterLightingZBinsSrv = UINT32_MAX;
     Vector4 Planes[] = { ClipW + ClipX, ClipW - ClipX, ClipW + ClipY, ClipW - ClipY };
     for (Vector4& Plane : Planes)
     {
@@ -125,8 +125,8 @@ bool ClusteredLighting::Prepare(LightingFrameData& Frame, hz::FrameUpload& Uploa
         Indices.Clear();
         return false;
     }
-    Frame.ClusterLightingZBinsIndex = Upload.GetBuffer().GetSrvIndex();
-    Frame.ClusterLightingTileLightBitMasksIndex = Indices.Empty() ? UINT32_MAX : TileLightBitMasks.GetSrvIndex();
+    Frame.ClusterLightingZBinsSrv = Upload.GetBuffer().GetSrvIndex();
+    Frame.ClusterLightingTileLightBitMasksSrv = Indices.Empty() ? UINT32_MAX : TileLightBitMasks.GetSrvIndex();
     return true;
 }
 
@@ -138,7 +138,7 @@ void ClusteredLighting::BuildLightTileMasks(hz::CommandList& Commands, const Fra
     {
         Vector4  ClipX, ClipY, ClipW;
         uint32_t Width, Height, LightCount, LightIndexOffset;
-        uint32_t LightsIndex, ActiveLightsIndex, MasksIndex, Padding;
+        uint32_t LightsSrv, ActiveLightsSrv, TileMasksUav, Padding;
     };
     const Constants Bindings = { .ClipX = Camera.ViewProjection.getRow(0),
                                  .ClipY = Camera.ViewProjection.getRow(1),
@@ -147,14 +147,15 @@ void ClusteredLighting::BuildLightTileMasks(hz::CommandList& Commands, const Fra
                                  .Height = Camera.Height,
                                  .LightCount = Indices.Size(),
                                  .LightIndexOffset = ActiveLocalLightCount,
-                                 .LightsIndex = Lights.GetSrvIndex(),
-                                 .ActiveLightsIndex = ActiveLights.GetSrvIndex(),
-                                 .MasksIndex = TileLightBitMasks.GetUavIndex() };
+                                 .LightsSrv = Lights.GetSrvIndex(),
+                                 .ActiveLightsSrv = ActiveLights.GetSrvIndex(),
+                                 .TileMasksUav = TileLightBitMasks.GetUavIndex() };
     const uint32_t  TilesX = (Camera.Width + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
     const uint32_t  TilesY = (Camera.Height + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
     Commands.BeginGpuTimestamp("BuildLightTileMasks");
     Commands.SetPipeline(Pipeline);
     Commands.SetRootConstants(Bindings);
+    // 每个 8×4 线程组覆盖 32 个屏幕 tile；沿 Z 分派灯批次，每个线程为自己的 tile 生成该批灯的掩码。
     Commands.Dispatch((TilesX + LIGHT_MASK_GROUP_SIZE_X - 1) / LIGHT_MASK_GROUP_SIZE_X,
                       (TilesY + LIGHT_MASK_GROUP_SIZE_Y - 1) / LIGHT_MASK_GROUP_SIZE_Y, LightBatchCount(Indices.Size()),
                       { .buffers = { &Lights, &ActiveLights }, .storageBuffers = { &TileLightBitMasks } });

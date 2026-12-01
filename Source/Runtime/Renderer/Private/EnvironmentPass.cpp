@@ -69,9 +69,9 @@ bool EnvironmentPass::IsValid() const
 // Mirrors the RootConstant0 block of Skybox.slang field for field.
 struct SkyboxConstants
 {
-    uint32_t FrameIndex;
-    uint32_t EnvironmentIndex;
-    uint32_t SamplerIndex;
+    uint32_t FrameDataSrv;
+    uint32_t EnvironmentSrv;
+    uint32_t EnvironmentSampler;
     float    Intensity;
     Vector4  Tint;
     float2   Rotation;
@@ -84,9 +84,9 @@ void EnvironmentPass::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, co
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("EnvironmentPass::execute");
     ASSERT(IsValid());
     hz::DependencyList    Dependencies;
-    const SkyboxConstants Constants = { .FrameIndex = Dependencies.Read(Frame),
-                                        .EnvironmentIndex = Dependencies.Sample(&Sky),
-                                        .SamplerIndex = Sampler.GetIndex(),
+    const SkyboxConstants Constants = { .FrameDataSrv = Dependencies.Read(Frame),
+                                        .EnvironmentSrv = Dependencies.Sample(&Sky),
+                                        .EnvironmentSampler = Sampler.GetIndex(),
                                         .Intensity = Intensity,
                                         .Tint = Tint,
                                         .Rotation = Rotation };

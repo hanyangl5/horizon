@@ -3,8 +3,8 @@
 
 cbuffer RootConstant0
 {
-    uint FrameIndex;
-    uint OutputIndex;
+    uint FrameDataSrv;
+    uint OutputUav;
     uint Width;
     uint Height;
     float4 Projection;
@@ -18,8 +18,8 @@ float3 AccumulateLocalLights(LightingFrameData Frame, FGBufferData GBuffer, floa
     {
         return Result;
     }
-    ByteAddressBuffer Lights = ResourceDescriptorHeap[Frame.LocalLightsIndex];
-    ByteAddressBuffer ActiveLights = ResourceDescriptorHeap[Frame.ActiveLocalLightsIndex];
+    ByteAddressBuffer Lights = ResourceDescriptorHeap[Frame.LocalLightsSrv];
+    ByteAddressBuffer ActiveLights = ResourceDescriptorHeap[Frame.ActiveLocalLightsSrv];
     for (uint Index = 0; Index < Frame.LocalLightCount; ++Index)
     {
         GpuLightData Light = LoadLocalLight(Lights, ActiveLights, Index);
@@ -41,10 +41,10 @@ void CompareLighting(uint3 ID : SV_DispatchThreadID)
     const float2 Ndc = (float2(Pixel) + 0.5) / float2(Width, Height) * float2(2,-2) + float2(-1,1);
     const float3 P = float3((Ndc + Projection.xy) * Z / Projection.zw, -Z);
     const FGBufferData Surface = MakeDefaultLitMaterial(float3(0,0,1), float3(0.8,0.3,0.1), 0.2, 0.5, 0.5);
-    StructuredBuffer<LightingFrameData> Frame = ResourceDescriptorHeap[FrameIndex];
+    StructuredBuffer<LightingFrameData> Frame = ResourceDescriptorHeap[FrameDataSrv];
     const float3 All = AccumulateLocalLights(Frame[0], Surface, P, normalize(-P));
     const float3 Culled = AccumulateScreenLights(Pixel, Near, Frame[0], Surface, P, normalize(-P));
-    RWStructuredBuffer<float4> Result = ResourceDescriptorHeap[OutputIndex];
+    RWStructuredBuffer<float4> Result = ResourceDescriptorHeap[OutputUav];
     const float3 Error = abs(All - Culled) / (1e-5 + abs(All) * 2e-5);
     Result[(DepthIndex * Height + Pixel.y) * Width + Pixel.x] = float4(Error, max(All.x,max(All.y, All.z)));
 }
@@ -57,6 +57,6 @@ void CompareSourceRadii()
     const float3 L = normalize(float3(1, 0, 1));
     const FDirectLighting Point = DefaultLitBxDF(Surface, V, L);
     const FDirectLighting Sphere = DefaultLitBxDF(Surface, V, L, 0.2);
-    RWStructuredBuffer<float4> Result = ResourceDescriptorHeap[OutputIndex];
+    RWStructuredBuffer<float4> Result = ResourceDescriptorHeap[OutputUav];
     Result[0] = float4(Point.Diffuse.x, Sphere.Diffuse.x, Point.Specular.x, Sphere.Specular.x);
 }
