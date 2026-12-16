@@ -597,7 +597,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     drawData[1] = drawData[0];
     drawData[1].Instance = drawData[1].Material = 1;
     drawData[1].MaterialId = 39;
-    hz::GPUBuffer draws = input(drawData, sizeof(drawData));
+    hz::GPUBuffer draws = input(drawData, sizeof(drawData), sizeof(hz::GpuDrawData));
     static_assert(sizeof(hz::IndirectDrawCommand) == 20);
     const hz::IndirectDrawCommand arguments[] = { { 0, 3, 1, 0, 0 }, { 1, 3, 1, 0, 0 } };
     hz::GPUBuffer     indirect = context.CreateBuffer({ .Size = sizeof(arguments),
