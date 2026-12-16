@@ -1,19 +1,26 @@
 #include "FrustumCulling.h"
+#include "RendererConstants.h"
 #include "Profiler/IProfiler.h"
 
-// Mirrors the RootConstant0 block of FrustumCulling.slang field for field.
-struct CullingConstants
+CullingFrustum BuildFrustum(const Matrix4& ViewProjection, const Matrix4& InverseViewProjection)
 {
-    uint32_t FrameDataSrv;
-    uint32_t DrawsSrv;
-    uint32_t InstancesSrv;
-    uint32_t MaterialsSrv;
-    uint32_t FiltersSrv;
-    uint32_t FilterCount;
-    uint32_t DrawCount;
-    uint32_t CullingEnabled;
-};
-static_assert(sizeof(CullingConstants) == 8 * sizeof(uint32_t));
+    CullingFrustum Result = {};
+    // D3D clip space keeps x/y in [-w,w] and z in [0,w], so the near plane is row2 alone.
+    Result.Planes[0] = ViewProjection.getRow(3) + ViewProjection.getRow(0); // left
+    Result.Planes[1] = ViewProjection.getRow(3) - ViewProjection.getRow(0); // right
+    Result.Planes[2] = ViewProjection.getRow(3) + ViewProjection.getRow(1); // bottom
+    Result.Planes[3] = ViewProjection.getRow(3) - ViewProjection.getRow(1); // top
+    Result.Planes[4] = ViewProjection.getRow(2);                            // near
+    Result.Planes[5] = ViewProjection.getRow(3) - ViewProjection.getRow(2); // far
+
+    for (uint32_t Index = 0; Index < 8; ++Index)
+    {
+        const Vector4 Clip((Index & 1) ? 1.0f : -1.0f, (Index & 2) ? 1.0f : -1.0f, (Index & 4) ? 1.0f : 0.0f, 1.0f);
+        const Vector4 World = InverseViewProjection * Clip;
+        Result.Corners[Index] = Vector4(World.getXYZ() / World.getW(), 1.0f);
+    }
+    return Result;
+}
 
 FrustumCulling::FrustumCulling(hz::RenderContext& Context)
 {
@@ -24,7 +31,7 @@ FrustumCulling::FrustumCulling(hz::RenderContext& Context)
     ASSERT(Pipeline.IsValid());
 }
 
-void FrustumCulling::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::SceneView& View, const hz::GpuDrawList& Draws,
+void FrustumCulling::Execute(hz::CommandList& Commands, const FrameData& Camera, const hz::SceneView& View, const hz::GpuDrawList& Draws,
                              bool Culling)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("FrustumCulling::Execute");
@@ -35,18 +42,17 @@ void FrustumCulling::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, con
     }
     const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
     const hz::GPUBuffer&       DrawData = Draws.GetDrawData();
-    const hz::GPUBuffer&       Filters = Draws.GetFilters();
+    const hz::GPUBuffer&       DrawLists = Draws.GetDrawLists();
     const uint32_t             ListCount = Draws.GetListCount();
     Commands.BeginGpuTimestamp("GPU Frustum Culling");
     Commands.SetPipeline(Pipeline);
-    const CullingConstants Binding = { .FrameDataSrv = Commands.Read(Frame),
-                                       .DrawsSrv = Commands.Read(DrawData),
+    const CullingConstants Binding = { .DrawsSrv = Commands.Read(DrawData),
                                        .InstancesSrv = Commands.Read(Gpu.instances),
-                                       .MaterialsSrv = Commands.Read(Gpu.materials),
-                                       .FiltersSrv = Commands.Read(Filters),
-                                       .FilterCount = ListCount,
+                                       .DrawListsSrv = Commands.Read(DrawLists),
+                                       .DrawListCount = ListCount,
                                        .DrawCount = Count,
-                                       .CullingEnabled = Culling ? 1u : 0u };
+                                       .CullingEnabled = Culling ? 1u : 0u,
+                                       .ViewFrustum = BuildFrustum(Camera.ViewProjection, Camera.InverseViewProjection) };
     Commands.SetRootConstants(Binding);
     for (uint32_t List = 0; List < ListCount; ++List)
     {

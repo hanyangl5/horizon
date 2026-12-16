@@ -303,7 +303,7 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                   [](const hz::FrameGraphContext& Pass, void* UserData)
                               {
                                   const FrameInputs& Frame = Inputs(Pass);
-                                  static_cast<FrustumCulling*>(UserData)->Execute(Pass.Commands, Frame.Frame, Frame.View, Frame.Draws);
+                                  static_cast<FrustumCulling*>(UserData)->Execute(Pass.Commands, Frame.Camera, Frame.View, Frame.Draws);
                               },
                               .UserData = Culling.Get(),
                               .Buffers = WriteLists,

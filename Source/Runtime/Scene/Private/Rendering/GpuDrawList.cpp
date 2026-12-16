@@ -8,18 +8,18 @@ namespace hz
 
 GpuDrawList::GpuDrawList(RenderContext& Context): Context(Context)
 {
-    const uint32_t Opaque = DrawListAlphaMode(MaterialAlphaMode::Opaque) | DrawListAlphaMode(MaterialAlphaMode::Mask);
-    OpaqueList = AddList({ .AlphaModes = Opaque });
-    TransparentList = AddList({ .AlphaModes = DrawListAlphaMode(MaterialAlphaMode::Blend) });
-    ShadowCasterList = AddList({ .AlphaModes = Opaque, .FrustumCull = 0 });
+    const uint32_t Opaque = RenderCategoryBit(RenderCategory::Opaque) | RenderCategoryBit(RenderCategory::Masked);
+    OpaqueList = AddList({ .Categories = Opaque });
+    TransparentList = AddList({ .Categories = RenderCategoryBit(RenderCategory::Blended) });
+    ShadowCasterList = AddList({ .Categories = Opaque, .FrustumCull = 0 });
 }
 
-static_assert(sizeof(DrawListFilter) == 4 * sizeof(uint32_t));
+static_assert(sizeof(DrawList) == 3 * sizeof(uint32_t));
 
-DrawListID GpuDrawList::AddList(const DrawListFilter& Filter)
+DrawListID GpuDrawList::AddList(const DrawList& List)
 {
-    ASSERT(ListCount < MaxLists && Filter.AlphaModes);
-    Filters[ListCount] = Filter;
+    ASSERT(ListCount < MaxLists && List.Categories);
+    Lists[ListCount] = List;
     ListCapacity = 0;
     return { ListCount++ };
 }
@@ -122,7 +122,7 @@ void GpuDrawList::Prepare(const SceneView& View)
                 Output = { .Instance = View.Scene.GetInstanceIndices().Data[Primitive.instanceOffset + Index],
                            .Material = Draw.material.index,
                            .MaterialId = MaterialIds[Draw.material.index],
-                           .AlphaMode = Material->AlphaMode,
+                           .Category = (uint32_t)Material->AlphaMode,
                            .Positions = Tables.vertexStreams.Data[Mesh->vertexStreamOffset].srv,
                            .Normals = Tables.vertexStreams.Data[Mesh->vertexStreamOffset + 1].srv,
                            .Texcoords = Tables.vertexStreams.Data[Mesh->vertexStreamOffset + 2].srv,
@@ -157,43 +157,45 @@ void GpuDrawList::Prepare(const SceneView& View)
     {
         const uint64_t Size = TF_MAX(uint64_t(TF_MAX(64u, Count)) * sizeof(GpuDrawData), DrawBuffer.GetSize() * 2);
         DrawBuffer = Context.CreateBuffer({ .Size = Size,
-                                            .ElementCount = uint32_t(Size / sizeof(uint32_t)),
+                                            .ElementCount = uint32_t(Size / sizeof(GpuDrawData)),
+                                            .StructStride = sizeof(GpuDrawData),
                                             .Name = "Renderer.DrawData",
                                             .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
                                             .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                            .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW,
+                                            .Descriptors = DESCRIPTOR_TYPE_BUFFER,
                                             .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
         ASSERT(DrawBuffer.IsValid());
     }
     if (!ListCapacity || Count > ListCapacity)
     {
         ListCapacity = TF_MAX(64u, TF_MAX(Count, ListCapacity * 2));
-        const BufferDesc Arguments = { .Size = uint64_t(ListCapacity) * 20,
-                                       .ElementCount = ListCapacity * 5,
+        const BufferDesc Arguments = { .Size = uint64_t(ListCapacity) * sizeof(IndirectDrawCommand),
+                                       .ElementCount = ListCapacity,
+                                       .StructStride = sizeof(IndirectDrawCommand),
                                        .Name = "Renderer.IndirectDraws",
                                        .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                        .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
-                                       .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER_RAW | DESCRIPTOR_TYPE_INDIRECT_BUFFER };
+                                       .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER | DESCRIPTOR_TYPE_INDIRECT_BUFFER };
         for (uint32_t List = 0; List < ListCount; ++List)
         {
-            Lists[List] = Context.CreateBuffer(Arguments);
+            ListBuffers[List] = Context.CreateBuffer(Arguments);
         }
-        FilterBuffer = Context.CreateBuffer({ .Size = sizeof(DrawListFilter) * MaxLists,
-                                              .ElementCount = MaxLists,
-                                              .StructStride = sizeof(DrawListFilter),
-                                              .Name = "Renderer.DrawListFilters",
-                                              .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                              .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                              .Descriptors = DESCRIPTOR_TYPE_BUFFER,
-                                              .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
-        ASSERT(DrawBuffer.IsValid() && FilterBuffer.IsValid());
-        DrawListFilter Uploaded[MaxLists] = {};
+        DrawListBuffer = Context.CreateBuffer({ .Size = sizeof(DrawList) * MaxLists,
+                                                .ElementCount = MaxLists,
+                                                .StructStride = sizeof(DrawList),
+                                                .Name = "Renderer.DrawLists",
+                                                .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                                .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                                .Descriptors = DESCRIPTOR_TYPE_BUFFER,
+                                                .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+        ASSERT(DrawBuffer.IsValid() && DrawListBuffer.IsValid());
+        DrawList Uploaded[MaxLists] = {};
         for (uint32_t List = 0; List < ListCount; ++List)
         {
-            Uploaded[List] = Filters[List];
-            Uploaded[List].CommandsUav = Lists[List].GetUavIndex();
+            Uploaded[List] = Lists[List];
+            Uploaded[List].CommandsUav = ListBuffers[List].GetUavIndex();
         }
-        const bool Written = Context.UpdateBuffer(FilterBuffer, 0, Uploaded, sizeof(Uploaded));
+        const bool Written = Context.UpdateBuffer(DrawListBuffer, 0, Uploaded, sizeof(Uploaded));
         ASSERT(Written);
     }
     if (!Count)

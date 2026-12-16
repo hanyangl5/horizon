@@ -45,7 +45,7 @@ float4 UnpackFragment(uint2 Packed)
 {
     ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
     GpuMaterialData   Mat = Materials.Load<GpuMaterialData>(Input.MaterialData.x * sizeof(GpuMaterialData));
-    if (Mat.AlphaMode != 2)
+    if (Mat.AlphaMode != RenderCategory::Blended)
     {
         return;
     }

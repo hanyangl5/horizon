@@ -73,7 +73,7 @@ void RayTracingScene::Update(hz::CommandList& Commands, const hz::SceneView& Vie
     uint32_t                        InstanceCount = 0;
     for (const hz::GpuDrawData& Draw : Prepared)
     {
-        InstanceCount += Draw.AlphaMode != uint32_t(hz::MaterialAlphaMode::Blend);
+        InstanceCount += Draw.Category != uint32_t(hz::MaterialAlphaMode::Blend);
     }
     if (!InstanceCount)
     {
@@ -94,7 +94,7 @@ void RayTracingScene::Update(hz::CommandList& Commands, const hz::SceneView& Vie
     for (uint32_t DrawIndex = 0; DrawIndex < Prepared.Count; ++DrawIndex)
     {
         const hz::GpuDrawData& Draw = Prepared.Data[DrawIndex];
-        if (Draw.AlphaMode == uint32_t(hz::MaterialAlphaMode::Blend))
+        if (Draw.Category == uint32_t(hz::MaterialAlphaMode::Blend))
         {
             continue;
         }

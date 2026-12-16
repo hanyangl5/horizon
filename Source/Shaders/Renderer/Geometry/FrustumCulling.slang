@@ -1,126 +1,58 @@
 // Adapted from Cookbook Renderer/shaders/FrustumCulling.comp.slang.
 // Copyright (c) 2024 Packt. MIT license: ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
-#include "../Common/Frame.slang"
+#include "../Common/Culling.slang"
 #include "../Common/Material.slang"
+#include "../Common/SceneData.slang"
+
 cbuffer RootConstant0
 {
-    uint FrameDataSrv;
-    uint DrawsSrv;
-    uint InstancesSrv;
-    uint MaterialsSrv;
-    uint FiltersSrv;
-    uint FilterCount;
-    uint DrawCount;
-    uint CullingEnabled;
+    uint    DrawsSrv;
+    uint    InstancesSrv;
+    uint    DrawListsSrv;
+    uint    DrawListCount;
+    uint    DrawCount;
+    uint    CullingEnabled;
+    Frustum ViewFrustum;
 };
 
-// Matches DrawListFilter in GpuDrawList.h. A draw enters a list when its alpha mode bit is set in alphaModes and its
-// material carries every bit of requiredTags; frustum culling applies only to lists that ask for it.
-struct DrawListFilter
+// Matches DrawList in GpuDrawList.h. A draw enters a list when its render category bit is set in Categories; frustum culling
+// applies only to lists that ask for it.
+struct DrawList
 {
-    uint AlphaModes;
-    uint RequiredTags;
+    uint Categories;
     uint FrustumCull;
     uint CommandsUav;
 };
 
-struct AABB
+// Conservative frustum vs AABB test. The frustum is precomputed on the CPU and its planes point inward.
+bool IsAABBInFrustum(AABB Box, Frustum ViewFrustum)
 {
-    float Points[6];
-};
-
-#define BOX_MIN_X Box.Points[0]
-#define BOX_MIN_Y Box.Points[1]
-#define BOX_MIN_Z Box.Points[2]
-#define BOX_MAX_X Box.Points[3]
-#define BOX_MAX_Y Box.Points[4]
-#define BOX_MAX_Z Box.Points[5]
-
-bool IsAABBInFrustum(AABB Box, float4x4 Vp, float4x4 InverseVP)
-{
-    float4 Planes[6] = { Vp[3] + Vp[0], Vp[3] - Vp[0], Vp[3] + Vp[1], Vp[3] - Vp[1], Vp[2], Vp[3] - Vp[2] };
-    float4 Corners[8];
-    for (uint C = 0; C < 8; ++C)
+    // A plane rejects the box when even the box corner furthest along the plane's normal is behind it.
+    for (int I = 0; I < 6; ++I)
     {
-        float4 Clip = float4(((C & 1) != 0) ? 1.0 : -1.0, ((C & 2) != 0) ? 1.0 : -1.0, ((C & 4) != 0) ? 1.0 : 0.0, 1.0);
-        float4 Corner = mul(InverseVP, Clip);
-        Corners[C] = float4(Corner.xyz / Corner.w, 1.0);
-    }
-
-    for (int I = 0; I < 6; I++)
-    {
-        int R = 0;
-        R += (dot(Planes[I], float4(BOX_MIN_X, BOX_MIN_Y, BOX_MIN_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MAX_X, BOX_MIN_Y, BOX_MIN_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MIN_X, BOX_MAX_Y, BOX_MIN_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MAX_X, BOX_MAX_Y, BOX_MIN_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MIN_X, BOX_MIN_Y, BOX_MAX_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MAX_X, BOX_MIN_Y, BOX_MAX_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MIN_X, BOX_MAX_Y, BOX_MAX_Z, 1.0f)) < 0) ? 1 : 0;
-        R += (dot(Planes[I], float4(BOX_MAX_X, BOX_MAX_Y, BOX_MAX_Z, 1.0f)) < 0) ? 1 : 0;
-        if (R == 8)
+        FrustumPlane Plane = ViewFrustum.Planes[I];
+        float3       Positive = lerp(Box.Minimum, Box.Maximum, step(0.0, Plane.Normal));
+        if (dot(Plane.Normal, Positive) + Plane.Distance < 0.0)
         {
             return false;
         }
     }
 
-    int R = 0;
-    R = 0;
-    for (int I = 0; I < 8; I++)
+    // The frustum also rejects the box when all of its corners fall beyond one of the box's slab planes.
+    float3 FrustumMin = ViewFrustum.Corners[0].xyz;
+    float3 FrustumMax = ViewFrustum.Corners[0].xyz;
+    for (int I = 1; I < 8; ++I)
     {
-        R += ((Corners[I].x > BOX_MAX_X) ? 1 : 0);
+        FrustumMin = min(FrustumMin, ViewFrustum.Corners[I].xyz);
+        FrustumMax = max(FrustumMax, ViewFrustum.Corners[I].xyz);
     }
-    if (R == 8)
-    {
-        return false;
-    }
-    R = 0;
-    for (int I = 0; I < 8; I++)
-    {
-        R += ((Corners[I].x < BOX_MIN_X) ? 1 : 0);
-    }
-    if (R == 8)
-    {
-        return false;
-    }
-    R = 0;
-    for (int I = 0; I < 8; I++)
-    {
-        R += ((Corners[I].y > BOX_MAX_Y) ? 1 : 0);
-    }
-    if (R == 8)
-    {
-        return false;
-    }
-    R = 0;
-    for (int I = 0; I < 8; I++)
-    {
-        R += ((Corners[I].y < BOX_MIN_Y) ? 1 : 0);
-    }
-    if (R == 8)
-    {
-        return false;
-    }
-    R = 0;
-    for (int I = 0; I < 8; I++)
-    {
-        R += ((Corners[I].z > BOX_MAX_Z) ? 1 : 0);
-    }
-    if (R == 8)
-    {
-        return false;
-    }
-    R = 0;
-    for (int I = 0; I < 8; I++)
-    {
-        R += ((Corners[I].z < BOX_MIN_Z) ? 1 : 0);
-    }
-    if (R == 8)
-    {
-        return false;
-    }
+    return all(FrustumMax >= Box.Minimum) && all(FrustumMin <= Box.Maximum);
+}
 
-    return true;
+// A draw enters a list when its category is accepted and the list either skips frustum culling or the draw is visible.
+bool IsDrawIncluded(DrawList List, RenderCategory Category, bool Visible)
+{
+    return (List.Categories & (1u << (uint)Category)) != 0 && (List.FrustumCull == 0 || Visible);
 }
 
 [shader("compute")]
@@ -131,27 +63,30 @@ void CSMain(uint3 ID : SV_DispatchThreadID)
     {
         return;
     }
-    StructuredBuffer<FrameData> Frames = ResourceDescriptorHeap[FrameDataSrv];
-    ByteAddressBuffer           Draws = ResourceDescriptorHeap[DrawsSrv];
-    ByteAddressBuffer           Instances = ResourceDescriptorHeap[InstancesSrv];
-    ByteAddressBuffer           Materials = ResourceDescriptorHeap[MaterialsSrv];
-    StructuredBuffer<DrawListFilter> Filters = ResourceDescriptorHeap[FiltersSrv];
-    uint4                       Object = Draws.Load4(ID.x * 48);
-    uint                        IndexCount = Draws.Load(ID.x * 48 + 44);
-    uint                        BoundsOffset = Object.x * 192 + 160;
-    float3                      Minimum = asfloat(Instances.Load3(BoundsOffset));
-    float3                      Maximum = asfloat(Instances.Load3(BoundsOffset + 12));
-    AABB                        Box = { { Minimum.x, Minimum.y, Minimum.z, Maximum.x, Maximum.y, Maximum.z } };
-    bool Keep = CullingEnabled == 0 || IsAABBInFrustum(Box, Frames[0].ViewProjection, Frames[0].InverseViewProjection);
-    const uint Tags = Materials.Load<GpuMaterialData>(Object.y * sizeof(GpuMaterialData)).Tags;
-    // Every list holds one slot per draw, so a draw id selects the same entry in all of them.
-    for (uint I = 0; I < FilterCount; ++I)
+    StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
+    ByteAddressBuffer             Instances = ResourceDescriptorHeap[InstancesSrv];
+    StructuredBuffer<DrawList>    DrawLists = ResourceDescriptorHeap[DrawListsSrv];
+
+    const GpuDrawData Draw = Draws[ID.x];
+    const AABB        Bounds = Instances.Load<RenderInstance>(Draw.Instance * sizeof(RenderInstance)).Bounds;
+    const bool        Visible = CullingEnabled == 0 || IsAABBInFrustum(Bounds, ViewFrustum);
+
+    // One thread owns one draw. It computes visibility once, then writes this draw's command into every registered list:
+    // each list has its own filter and command buffer, and DrawListCount is small (opaque, blended, shadow).
+    for (uint I = 0; I < DrawListCount; ++I)
     {
-        const DrawListFilter Filter = Filters[I];
-        RWByteAddressBuffer  Commands = ResourceDescriptorHeap[Filter.CommandsUav];
-        const bool Selected = (Filter.AlphaModes & (1u << Object.w)) != 0 && (Tags & Filter.RequiredTags) == Filter.RequiredTags &&
-                              (Filter.FrustumCull == 0 || Keep);
-        Commands.Store(ID.x * 20, ID.x);
-        Commands.Store4(ID.x * 20 + 4, uint4(IndexCount, Selected ? 1 : 0, 0, 0));
+        const DrawList List = DrawLists[I];
+        const bool     Included = IsDrawIncluded(List, Draw.Category, Visible);
+
+        // Each list holds one slot per draw, so rejected draws write zero instances and every draw id stays valid.
+        IndirectDrawCommand Command;
+        Command.DrawId = ID.x;
+        Command.VertexCount = Draw.IndexCount;
+        Command.InstanceCount = Included ? 1u : 0u;
+        Command.StartVertex = 0;
+        Command.StartInstance = 0;
+
+        RWStructuredBuffer<IndirectDrawCommand> Commands = ResourceDescriptorHeap[List.CommandsUav];
+        Commands[ID.x] = Command;
     }
 }

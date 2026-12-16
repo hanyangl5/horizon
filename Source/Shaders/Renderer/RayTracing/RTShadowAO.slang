@@ -90,7 +90,7 @@ void main(uint3 Thread : SV_DispatchThreadID)
                     break;
                 }
                 GpuDrawData Mesh = LoadRTDraw(uint(Rq.CommittedInstanceID()));
-                if (Mesh.AlphaMode != 1)
+                if (Mesh.Category != RenderCategory::Masked)
                 {
                     break;
                 }

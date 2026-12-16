@@ -219,9 +219,8 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                                         { 0, 0, -.8f, .2f, .2f, -.2f },
                                         { -.2f, -.2f, .2f, .2f, .2f, .8f },
                                         { -2, -2, -1, 2, 2, 2 } };
-    uint32_t           drawData[5][12] = {};
-    // Draw i uses material i; materials 1 and 4 carry tag bit 2.
-    hz::GpuMaterialData materials[5] = {};
+    uint32_t drawData[5][12] = {};
+    // Draw i uses material i; only draw 3 is blended.
     for (uint32_t i = 0; i < 5; ++i)
     {
         memcpy(instances[i].bounds.minimum, bounds[i], 12);
@@ -230,7 +229,6 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
         drawData[i][1] = i;
         drawData[i][3] = i == 3 ? 2u : 0u;
         drawData[i][11] = 3 * (i + 1);
-        materials[i].Tags = i == 1 || i == 4 ? 4u : 0u;
     }
     const auto input = [&](const void* data, uint32_t Size, uint32_t stride = 0)
     {
@@ -244,29 +242,27 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                                       .Descriptors = stride ? DESCRIPTOR_TYPE_BUFFER : DESCRIPTOR_TYPE_BUFFER_RAW,
                                       .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     };
-    hz::GPUBuffer frame = input(&camera, sizeof(camera), sizeof(camera));
     hz::GPUBuffer instanceBuffer = input(instances, sizeof(instances));
-    hz::GPUBuffer drawBuffer = input(drawData, sizeof(drawData));
-    hz::GPUBuffer materialBuffer = input(materials, sizeof(materials));
-    constexpr uint32_t ListCount = 4;
+    hz::GPUBuffer drawBuffer = input(drawData, sizeof(drawData), sizeof(hz::GpuDrawData));
+    constexpr uint32_t ListCount = 3;
     hz::GPUBuffer outputs[ListCount];
     for (hz::GPUBuffer& buffer : outputs)
     {
-        buffer = context.CreateBuffer({ .Size = 100,
-                                        .ElementCount = 25,
+        buffer = context.CreateBuffer({ .Size = 5 * sizeof(hz::IndirectDrawCommand),
+                                        .ElementCount = 5,
+                                        .StructStride = sizeof(hz::IndirectDrawCommand),
                                         .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                         .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
-                                        .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER_RAW });
+                                        .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
     }
-    // Opaque and masked, blended, uncullable casters, and opaque draws whose material has tag bit 2.
-    const uint32_t opaqueModes = hz::DrawListAlphaMode(hz::MaterialAlphaMode::Opaque) | hz::DrawListAlphaMode(hz::MaterialAlphaMode::Mask);
-    hz::DrawListFilter filters[ListCount] = { { .AlphaModes = opaqueModes },
-                                          { .AlphaModes = hz::DrawListAlphaMode(hz::MaterialAlphaMode::Blend) },
-                                          { .AlphaModes = opaqueModes, .FrustumCull = 0 },
-                                          { .AlphaModes = opaqueModes, .RequiredTags = 4 } };
+    // Opaque and masked, blended, and uncullable casters.
+    const uint32_t opaqueCategories = hz::RenderCategoryBit(hz::RenderCategory::Opaque) | hz::RenderCategoryBit(hz::RenderCategory::Masked);
+    hz::DrawList filters[ListCount] = { { .Categories = opaqueCategories },
+                                        { .Categories = hz::RenderCategoryBit(hz::RenderCategory::Blended) },
+                                        { .Categories = opaqueCategories, .FrustumCull = 0 } };
     for (uint32_t i = 0; i < ListCount; ++i)
         filters[i].CommandsUav = outputs[i].GetUavIndex();
-    hz::GPUBuffer  filterBuffer = input(filters, sizeof(filters), sizeof(hz::DrawListFilter));
+    hz::GPUBuffer  filterBuffer = input(filters, sizeof(filters), sizeof(hz::DrawList));
     hz::GPUBuffer  readback = context.CreateBuffer({ .Size = ListCount * 100,
                                                      .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                      .StartState = RESOURCE_STATE_COPY_DEST,
@@ -295,7 +291,6 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
             camera.PreviousViewProjection = camera.ViewProjection;
             camera.InverseViewProjection = inverse(camera.ViewProjection);
             camera.Eye = pose.getCol3();
-            ASSERT_TRUE(context.UpdateBuffer(frame, 0, &camera, sizeof(camera)));
             ASSERT_TRUE(context.UpdateBuffer(instanceBuffer, 0, instances, sizeof(instances)));
         }
         for (bool culling : { true, false })
@@ -303,10 +298,16 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
             SCOPED_TRACE(culling);
             hz::CommandList& commands = context.AcquireCommandList();
             commands.SetPipeline(pipeline);
-            commands.SetRootConstant({ frame.GetSrvIndex(), drawBuffer.GetSrvIndex(), instanceBuffer.GetSrvIndex(),
-                                       materialBuffer.GetSrvIndex(), filterBuffer.GetSrvIndex(), ListCount, 5, culling ? 1u : 0u });
-            commands.Read({ &frame, &drawBuffer, &instanceBuffer, &materialBuffer, &filterBuffer });
-            commands.Write({ &outputs[0], &outputs[1], &outputs[2], &outputs[3] });
+            const CullingConstants constants = { .DrawsSrv = drawBuffer.GetSrvIndex(),
+                                                 .InstancesSrv = instanceBuffer.GetSrvIndex(),
+                                                 .DrawListsSrv = filterBuffer.GetSrvIndex(),
+                                                 .DrawListCount = ListCount,
+                                                 .DrawCount = 5,
+                                                 .CullingEnabled = culling ? 1u : 0u,
+                                                 .ViewFrustum = BuildFrustum(camera.ViewProjection, camera.InverseViewProjection) };
+            commands.SetRootConstants(constants);
+            commands.Read({ &drawBuffer, &instanceBuffer, &filterBuffer });
+            commands.Write({ &outputs[0], &outputs[1], &outputs[2] });
             commands.Dispatch(1, 1, 1);
             for (uint32_t i = 0; i < ListCount; ++i)
             {
@@ -318,8 +319,8 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
             for (uint32_t i = 0; i < 5; ++i)
             {
                 const bool visible = !culling || (visibleMasks[cameraCase] & (1u << i));
-                const bool opaque = i != 3, tagged = i == 1 || i == 4;
-                const bool expected[ListCount] = { visible && opaque, visible && !opaque, opaque, visible && opaque && tagged };
+                const bool opaque = i != 3;
+                const bool expected[ListCount] = { visible && opaque, visible && !opaque, opaque };
                 for (uint32_t stream = 0; stream < ListCount; ++stream)
                 {
                     const uint32_t* args = data + stream * 25 + i * 5;
@@ -428,14 +429,6 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
     ASSERT_TRUE(trace.IsValid());
 
     const FrameData camera = { .Eye = Vector4(0, 0, -10, 1) };
-    hz::GPUBuffer frame = context.CreateBuffer({ .Size = sizeof(camera),
-                                                 .ElementCount = 1,
-                                                 .StructStride = sizeof(camera),
-                                                 .pInitialData = &camera,
-                                                 .initialDataSize = sizeof(camera),
-                                                 .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
-                                                 .StartState = RESOURCE_STATE_SHADER_RESOURCE,
-                                                 .Descriptors = DESCRIPTOR_TYPE_BUFFER });
     hz::GPUBuffer output = context.CreateBuffer({ .Size = 16,
                                                   .ElementCount = 4,
                                                   .StructStride = 4,
@@ -469,7 +462,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
 
         gpu.Upload(commands);
         draws.Prepare(view);
-        culling.Execute(commands, { .Buffer = &frame, .Index = frame.GetSrvIndex() }, view, draws);
+        culling.Execute(commands, camera, view, draws);
         rayScene.Update(commands, view, draws);
         EXPECT_EQ(rayScene.GetSceneTLAS().GetInstanceCount(), pass < 3 ? 3 - pass : 0);
         EXPECT_EQ(draws.GetGeometries().Count, pass < 2 ? 2u : (pass == 2 ? 1u : 0u));
@@ -484,7 +477,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
                 const float        x = (float)scene.GetInstances().Data[Draw.Instance].current.getTranslation().getX();
                 for (uint32_t j = 0; j < 4; ++j)
                 {
-                    if (x == offsets[j] && Draw.AlphaMode != uint32_t(hz::MaterialAlphaMode::Blend))
+                    if (x == offsets[j] && Draw.Category != uint32_t(hz::MaterialAlphaMode::Blend))
                     {
                         expected[j] = i;
                     }
@@ -494,7 +487,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
             commands.SetRootConstant({ commands.Read(rayScene.GetSceneTLAS()), commands.Write(output) });
             commands.Dispatch(1, 1, 1);
             commands.CopyBuffer(readback, 0, output, 0, 16);
-            commands.CopyBuffer(readback, 16, draws.GetCommands(draws.GetOpaqueList()), 0, prepared.Count * 20);
+            commands.CopyBuffer(readback, 16, draws.GetCommands(draws.GetOpaqueList()), 0, prepared.Count * sizeof(hz::IndirectDrawCommand));
         }
 
         const hz::SubmitHandle submission = context.Submit(commands);
@@ -605,12 +598,8 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     drawData[1].Instance = drawData[1].Material = 1;
     drawData[1].MaterialId = 39;
     hz::GPUBuffer draws = input(drawData, sizeof(drawData));
-    struct DrawCommand
-    {
-        uint32_t drawId, vertexCount, instanceCount, firstVertex, firstInstance;
-    };
-    static_assert(sizeof(DrawCommand) == 20);
-    const DrawCommand arguments[] = { { 0, 3, 1, 0, 0 }, { 1, 3, 1, 0, 0 } };
+    static_assert(sizeof(hz::IndirectDrawCommand) == 20);
+    const hz::IndirectDrawCommand arguments[] = { { 0, 3, 1, 0, 0 }, { 1, 3, 1, 0, 0 } };
     hz::GPUBuffer     indirect = context.CreateBuffer({ .Size = sizeof(arguments),
                                                         .pInitialData = arguments,
                                                         .initialDataSize = sizeof(arguments),
@@ -1108,7 +1097,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     textures[3] = { .id = { 3, 9 }, .srv = alpha.GetSrvIndex() };
     hz::GpuDrawData drawData[8] = {};
     drawData[5] = { .Material = 0,
-                    .AlphaMode = 0,
+                    .Category = 0,
                     .Positions = vertices.GetSrvIndex(),
                     .Normals = uv.GetSrvIndex(),
                     .Texcoords = uv.GetSrvIndex(),
@@ -1117,7 +1106,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
                     .FirstIndex = 1,
                     .IndexCount = 3 };
     drawData[6] = drawData[5];
-    drawData[6].Material = drawData[6].AlphaMode = 1;
+    drawData[6].Material = drawData[6].Category = 1;
     drawData[7] = drawData[5];
     drawData[7].Material = 2;
     hz::GPUBuffer materialBuffer = input(materials, sizeof(materials)), textureBuffer = input(textures, sizeof(textures));
@@ -1423,7 +1412,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
     textures[3] = { .id = { 3, 9 }, .srv = alpha.GetSrvIndex() };
     hz::GpuDrawData drawData[7] = {};
     drawData[5] = { .Material = 0,
-                    .AlphaMode = 0,
+                    .Category = 0,
                     .Positions = vertices.GetSrvIndex(),
                     .Normals = uv.GetSrvIndex(),
                     .Texcoords = uv.GetSrvIndex(),
@@ -1431,7 +1420,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
                     .IndexStride = 2,
                     .IndexCount = 3 };
     drawData[6] = drawData[5];
-    drawData[6].Material = drawData[6].AlphaMode = 1;
+    drawData[6].Material = drawData[6].Category = 1;
     hz::GPUBuffer materialBuffer = input(materials, sizeof(materials)), textureBuffer = input(textures, sizeof(textures));
     hz::GPUBuffer                     drawBuffer = input(drawData, sizeof(drawData));
     hz::AccelerationStructureGeometry geometry = { .pVertexBuffer = &vertices,

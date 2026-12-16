@@ -203,7 +203,7 @@ Material_Info LoadHybridMaterial(uint index)
     material.normal_tex_id = int(data.NormalTexture);
     material.albedo_tex_id = int(data.BaseColorTexture);
     material.alpha_cutoff = data.AlphaCutoff;
-    material.is_opaque = data.AlphaMode == 0;
+    material.is_opaque = data.AlphaMode == RenderCategory::Opaque;
     material.arm_tex_sampler_id = material.emission_tex_sampler_id =
         material.normal_tex_sampler_id = material.albedo_tex_sampler_id = HybridSampler[1].z;
     return material;

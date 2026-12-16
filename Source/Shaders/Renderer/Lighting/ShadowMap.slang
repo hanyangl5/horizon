@@ -4,7 +4,7 @@ void PSShadow(PSInput Input)
 {
     ByteAddressBuffer Materials = ResourceDescriptorHeap[MaterialsSrv];
     GpuMaterialData   Material = Materials.Load<GpuMaterialData>(Input.MaterialData.x * sizeof(GpuMaterialData));
-    if (Material.AlphaMode == 1)
+    if (Material.AlphaMode == RenderCategory::Masked)
     {
         float Alpha = Material.BaseColorFactor.a;
         if (Material.BaseColorTexture != INVALID_TEXTURE)

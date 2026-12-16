@@ -194,7 +194,7 @@ PSOutput PSMain(PSInput Input, bool FrontFace : SV_IsFrontFace)
         Texture2D<float4> BaseColor = ResourceDescriptorHeap[NonUniformResourceIndex(Material.BaseColorTexture)];
         BaseColorValue *= BaseColor.Sample(SurfaceSampler, Input.Uv);
     }
-    if (Material.AlphaMode == 1)
+    if (Material.AlphaMode == RenderCategory::Masked)
     {
         RunAlphaTest(BaseColorValue.a, Material.AlphaCutoff / max(32.0 * fwidth(float(Input.Uv.x)), 1.0), Input.Position.xy);
     }

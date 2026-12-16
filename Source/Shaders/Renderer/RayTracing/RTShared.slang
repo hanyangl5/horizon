@@ -45,7 +45,7 @@ GpuDrawData LoadRTDraw(uint Index)
     Draw.Instance = Object.x;
     Draw.Material = Object.y;
     Draw.MaterialId = Object.z;
-    Draw.AlphaMode = Object.w;
+    Draw.Category = (RenderCategory)Object.w;
     Draw.Positions = Buffers.x;
     Draw.Normals = Buffers.y;
     Draw.Texcoords = Buffers.z;
@@ -111,7 +111,7 @@ float TraceRTShadow(RaytracingAccelerationStructure Scene, RayDesc Ray, bool Alp
     while (Rq.Proceed())
     {
         GpuDrawData Mesh = LoadRTDraw(uint(Rq.CandidateInstanceID()));
-        if (!AlphaTest || Mesh.AlphaMode != 1)
+        if (!AlphaTest || Mesh.Category != RenderCategory::Masked)
         {
             Rq.CommitNonOpaqueTriangleHit();
             continue;

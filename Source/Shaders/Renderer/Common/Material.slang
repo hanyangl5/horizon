@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RenderCategory.slang"
+
 // Matches the asset tables uploaded by GpuScene.
 struct GpuMaterialData
 {
@@ -13,7 +15,7 @@ struct GpuMaterialData
     float  MetallicFactor;
     float  RoughnessFactor;
     float  AlphaCutoff;
-    uint   AlphaMode;
+    RenderCategory AlphaMode;
     uint   DoubleSided;
     uint   Tags;
 };
