@@ -36,13 +36,6 @@ cbuffer RootConstant0
 
 #include "../Common/Material.slang"
 
-float4x4 LoadMatrix(ByteAddressBuffer Buffer, uint Offset)
-{
-    // Runtime matrices store four columns; construct then transpose HLSL's row vectors.
-    return transpose(float4x4(asfloat(Buffer.Load4(Offset)), asfloat(Buffer.Load4(Offset + 16)), asfloat(Buffer.Load4(Offset + 32)),
-                              asfloat(Buffer.Load4(Offset + 48))));
-}
-
 float3 TransformNormal(float4x4 World, float3 Normal)
 {
     const float3 X = float3(World[0][0], World[1][0], World[2][0]);
@@ -84,8 +77,10 @@ PSInput BuildVertex(uint VertexId, uint Instance, uint Material, uint ID, uint P
         ByteAddressBuffer Texcoords = ResourceDescriptorHeap[NonUniformResourceIndex(UvSrv)];
         Uv = Texcoords.Load(VertexId * 4);
     }
-    const float4x4              World = LoadMatrix(Instances, Instance * 192 + 32);
-    const float4x4              PreviousWorld = LoadMatrix(Instances, Instance * 192 + 96);
+    // Runtime matrices store four columns; Load<RenderInstance> exposes them in HLSL's row-vector layout.
+    const RenderInstance InstanceData = Instances.Load<RenderInstance>(Instance * sizeof(RenderInstance));
+    const float4x4        World = InstanceData.Current;
+    const float4x4        PreviousWorld = InstanceData.Previous;
     float4                      WorldPosition = mul(World, float4(Position, 1.0));
     PSInput                     Output;
     Output.CurrentClip = mul(Frame[0].ViewProjection, WorldPosition);
@@ -120,18 +115,19 @@ PSInput VSMain(uint VertexId : SV_VertexID)
     return BuildVertex(VertexId, InstanceIndex, MaterialIndex, MaterialId, PositionsSrv, NormalsSrv, TexcoordsSrv);
 }
 
+// Vertex pulling: the indirect draw count is the submesh index count. Pull the real index and vertex streams from the
+// draw data, then build the vertex with the instance transform.
 PSInput VSIndirect(uint VertexId : SV_VertexID)
 {
-    const uint        DrawId = InstanceIndex;
-    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsSrv];
-    uint4             Object = Draws.Load4(DrawId * 48);
-    uint4             Buffers = Draws.Load4(DrawId * 48 + 16);
-    uint4             Geometry = Draws.Load4(DrawId * 48 + 32);
-    ByteAddressBuffer Indices = ResourceDescriptorHeap[NonUniformResourceIndex(Buffers.w)];
-    uint              IndexPosition = (Geometry.y + VertexId) * Geometry.x;
-    uint              Packed = Indices.Load(IndexPosition & ~3u);
-    uint              Index = Geometry.x == 2 ? ((Packed >> ((IndexPosition & 2u) * 8u)) & 0xffffu) : Packed;
-    return BuildVertex(uint(int(Index) + asint(Geometry.z)), Object.x, Object.y, Object.z, Buffers.x, Buffers.y, Buffers.z);
+    const uint                DrawId = InstanceIndex;
+    StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
+    const GpuDrawData         Draw = Draws[DrawId];
+    ByteAddressBuffer         Indices = ResourceDescriptorHeap[NonUniformResourceIndex(Draw.Indices)];
+    const uint                IndexPosition = (Draw.FirstIndex + VertexId) * Draw.IndexStride;
+    const uint                Packed = Indices.Load(IndexPosition & ~3u);
+    const uint                Index = Draw.IndexStride == 2 ? ((Packed >> ((IndexPosition & 2u) * 8u)) & 0xffffu) : Packed;
+    return BuildVertex(uint(int(Index) + Draw.VertexOffset), Draw.Instance, Draw.Material, Draw.MaterialId, Draw.Positions,
+                       Draw.Normals, Draw.Texcoords);
 }
 
 float3x3 CotangentFrame(float3 N, float3 P, float2 Uv)
