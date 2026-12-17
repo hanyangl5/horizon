@@ -37,7 +37,7 @@ public:
 // Frame graph handles of the renderer's resources; passes look up their concrete textures through these.
 struct RenderTargets
 {
-    // The draw lists GpuDrawList owns; culling writes them and the drawing passes read them.
+    hz::FrameGraphBuffer  PrimitiveVisibility;
     hz::FrameGraphBuffer  DrawLists;
     hz::FrameGraphBuffer  TileLightBitMasks;
     // The streams the skinning pass writes; the passes that draw or trace geometry read them.
@@ -111,7 +111,7 @@ private:
     hz::RenderContext& Context;
     hz::RenderScene&   Scene;
     hz::AssetManager&  Assets;
-
+    hz::UniquePtr<BuildDrawCommands>          DrawCommandBuilder;
     hz::UniquePtr<FrustumCulling>             Culling;
     hz::UniquePtr<SkinningPass>               SkinningCompute;
     hz::UniquePtr<GBuffer>                    GBufferPass;

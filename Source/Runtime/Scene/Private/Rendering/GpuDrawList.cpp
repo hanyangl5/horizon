@@ -8,6 +8,14 @@ namespace hz
 
 GpuDrawList::GpuDrawList(RenderContext& Context): Context(Context)
 {
+    DrawCounts = Context.CreateBuffer({ .Size = MaxLists * sizeof(uint32_t),
+                                        .ElementCount = MaxLists,
+                                        .StructStride = sizeof(uint32_t),
+                                        .Name = "Renderer.DrawCounts",
+                                        .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                        .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                        .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER | DESCRIPTOR_TYPE_INDIRECT_BUFFER });
+    ASSERT(DrawCounts.IsValid());
     const uint32_t Opaque = RenderCategoryBit(RenderCategory::Opaque) | RenderCategoryBit(RenderCategory::Masked);
     OpaqueList = AddList({ .Categories = Opaque });
     TransparentList = AddList({ .Categories = RenderCategoryBit(RenderCategory::Blended) });
@@ -22,6 +30,14 @@ DrawListID GpuDrawList::AddList(const DrawList& List)
     Lists[ListCount] = List;
     ListCapacity = 0;
     return { ListCount++ };
+}
+
+void GpuDrawList::DrawIndirect(CommandList& Commands, DrawListID List) const
+{
+    if (GetCount())
+    {
+        Commands.DrawIndirect(GetCommands(List), 0, GetCount(), &DrawCounts, List.index * sizeof(uint32_t));
+    }
 }
 
 static bool MatchesGeometry(const DrawGeometry& Geometry, GpuSubmeshRef Mesh, bool Opaque, RenderInstanceID SkinnedInstance)
@@ -165,6 +181,19 @@ void GpuDrawList::Prepare(const SceneView& View)
                                             .Descriptors = DESCRIPTOR_TYPE_BUFFER,
                                             .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
         ASSERT(DrawBuffer.IsValid());
+    }
+    const uint64_t MaskBytes = VisibilityMaskCount(View.Scene.GetInstances().Count) * sizeof(uint32_t);
+    if (PrimitiveVisibility.GetSize() < MaskBytes)
+    {
+        const uint64_t Size = TF_MAX(MaskBytes, PrimitiveVisibility.GetSize() * 2);
+        PrimitiveVisibility = Context.CreateBuffer({ .Size = Size,
+                                                     .ElementCount = uint32_t(Size / sizeof(uint32_t)),
+                                                     .StructStride = sizeof(uint32_t),
+                                                     .Name = "Renderer.PrimitiveVisibility",
+                                                     .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                     .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                                     .Descriptors = DESCRIPTOR_TYPE_BUFFER | DESCRIPTOR_TYPE_RW_BUFFER });
+        ASSERT(PrimitiveVisibility.IsValid());
     }
     if (!ListCapacity || Count > ListCapacity)
     {

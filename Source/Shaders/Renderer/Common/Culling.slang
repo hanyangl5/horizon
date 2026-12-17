@@ -14,7 +14,7 @@ struct Frustum
     float4       Corners[8];
 };
 
-// One command slot per draw. Matches IndirectDrawCommand in Scene/GpuDrawList.h and the renderer's
+// One command per included draw. Matches IndirectDrawCommand in Scene/GpuDrawList.h and the renderer's
 // INDIRECT_CONSTANT + INDIRECT_DRAW signature. VertexCount is the submesh index count because the vertex shader pulls the
 // real indices from the index SRV.
 struct IndirectDrawCommand

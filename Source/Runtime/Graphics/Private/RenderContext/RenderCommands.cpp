@@ -295,12 +295,17 @@ void hz::CommandList::DrawIndexed(uint32_t Count, uint32_t First, uint32_t Verte
     cmdDrawIndexed(pCmd, Count, First, Vertex);
 }
 
-void hz::CommandList::DrawIndirect(const hz::GPUBuffer& BufferValue, uint64_t Offset, uint32_t DrawCount)
+void hz::CommandList::DrawIndirect(const hz::GPUBuffer& BufferValue, uint64_t Offset, uint32_t MaxDrawCount, const GPUBuffer* CountBuffer,
+                                   uint64_t CountOffset)
 {
     Indirect(BufferValue);
+    if (CountBuffer)
+    {
+        Indirect(*CountBuffer);
+    }
     FlushBarriers();
-    cmdExecuteIndirect(pCmd, pCurrentDrawIndirectSignature ? pCurrentDrawIndirectSignature : pContext->pDrawIndirectSignature, DrawCount,
-                       BufferValue.pBuffer, Offset, nullptr, 0);
+    cmdExecuteIndirect(pCmd, pCurrentDrawIndirectSignature ? pCurrentDrawIndirectSignature : pContext->pDrawIndirectSignature, MaxDrawCount,
+                       BufferValue.pBuffer, Offset, CountBuffer ? CountBuffer->pBuffer : nullptr, CountOffset);
 }
 
 void hz::CommandList::DrawIndexedIndirect(const hz::GPUBuffer& BufferValue, uint64_t Offset, uint32_t DrawCount)

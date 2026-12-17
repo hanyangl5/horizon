@@ -86,9 +86,7 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
     Commands.Dispatch((Width + 15) / 16, (Height + 15) / 16, 1);
     if (Draws.GetCount())
     {
-        const hz::GPUBuffer& Indirect = Draws.GetCommands(Draws.GetTransparentList());
         Commands.Read(Frame);
-        Commands.Indirect(Indirect);
         Commands.Read(Lighting.LightingFrame);
         Commands.Read({ Lighting.TileLightBitMasks, Lighting.LocalLights, Lighting.ActiveLocalLights });
         Commands.Write(Heads);
@@ -111,7 +109,7 @@ void Transparency::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const
         Commands.SetScissor(0, 0, Width, Height);
         Commands.SetPipeline(GatherPipeline);
         Commands.SetRootConstants(Constants);
-        Commands.DrawIndirect(Indirect, 0, Draws.GetCount());
+        Draws.DrawIndirect(Commands, Draws.GetTransparentList());
         Commands.EndRendering();
     }
     Constants.OitHeadsView = Commands.Read(Heads);

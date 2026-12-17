@@ -15,13 +15,17 @@ void ClipSelectionSurface(PSInput Input)
     }
 }
 
+RenderInstance GetPickInstance()
+{
+    StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
+    ByteAddressBuffer Instances = ResourceDescriptorHeap[InstancesSrv];
+    return Instances.Load<RenderInstance>(Draws[InstanceIndex].Instance * sizeof(RenderInstance));
+}
+
 PSInput MaskVS(uint VertexId : SV_VertexID)
 {
     PSInput Output = VSIndirect(VertexId);
-    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsSrv];
-    ByteAddressBuffer Instances = ResourceDescriptorHeap[InstancesSrv];
-    const uint Instance = Draws.Load(InstanceIndex * 48);
-    Output.MaterialData.y = uint(all(Instances.Load2(Instance * 192 + 8) == uint2(MaterialIndex, MaterialId)));
+    Output.MaterialData.y = uint(all(GetPickInstance().Primitive == uint2(MaterialIndex, MaterialId)));
     return Output;
 }
 
@@ -34,8 +38,5 @@ float MaskPS(PSInput Input) : SV_Target0
 uint2 PickPS(PSInput Input) : SV_Target0
 {
     ClipSelectionSurface(Input);
-    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsSrv];
-    ByteAddressBuffer Instances = ResourceDescriptorHeap[InstancesSrv];
-    uint Instance = Draws.Load(InstanceIndex * 48);
-    return Instances.Load2(Instance * 192);
+    return GetPickInstance().Id;
 }

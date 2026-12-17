@@ -79,7 +79,6 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
     const uint32_t             Width = Depth.GetWidth();
     const uint32_t             Height = Depth.GetHeight();
     Cmd.BeginGpuTimestamp("Geometry");
-    Cmd.Indirect(Draws.GetCommands(Draws.GetOpaqueList()));
     Cmd.BeginRendering({
         .colorAttachments =  {
             { .pTexture = Textures[0], .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE, .ClearValue = Black },
@@ -105,10 +104,7 @@ void GBuffer::Execute(hz::CommandList& Cmd, hz::BufferSrv Frame, const hz::Scene
     Cmd.SetRootConstants(Binding, GeometryBindingSlot);
 
     Cmd.SetRootConstant({ Cmd.Read(Draws.GetDrawData()) }, GeometryDrawSlot);
-    if (Draws.GetCount())
-    {
-        Cmd.DrawIndirect(Draws.GetCommands(Draws.GetOpaqueList()), 0, Draws.GetCount());
-    }
+    Draws.DrawIndirect(Cmd, Draws.GetOpaqueList());
     Cmd.EndRendering();
     Cmd.EndGpuTimestamp();
 }
@@ -273,11 +269,12 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                                                     .Name = "Renderer.HDR.AdaptedLuminance" },
                                                        .History = true });
     T.Output = hz::ImportFrameGraphTexture(G, { .Name = "View output", .Output = true });
-    // GpuDrawList recreates its list buffers as the scene grows, so they stay outside the graph's resources; the import
-    // only orders culling before the passes that draw from the lists.
+    T.PrimitiveVisibility = hz::ImportFrameGraphBuffer(G, { .Name = "PrimitiveVisibility" });
     T.DrawLists = hz::ImportFrameGraphBuffer(G, { .Name = "DrawLists" });
 
-    const hz::FrameGraphBufferUse WriteLists[] = { { T.DrawLists, hz::FrameGraphAccessWrite } };
+    // Culling resets the list counters. BuildDrawCommands appends to them.
+    const hz::FrameGraphBufferUse WriteVisibility[] = { { T.PrimitiveVisibility, Write }, { T.DrawLists, Write } };
+    const hz::FrameGraphBufferUse BuildLists[] = { { T.PrimitiveVisibility, Read }, { T.DrawLists, Modify } };
     T.SkinnedVertices = hz::ImportFrameGraphBuffer(G, { .Name = "SkinnedVertices" });
     const hz::FrameGraphBufferUse WriteSkinned[] = { { T.SkinnedVertices, hz::FrameGraphAccessWrite } };
     const hz::FrameGraphBufferUse ReadSkinned[] = { { T.SkinnedVertices, hz::FrameGraphAccessRead } };
@@ -306,7 +303,15 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
                                   static_cast<FrustumCulling*>(UserData)->Execute(Pass.Commands, Frame.Camera, Frame.View, Frame.Draws);
                               },
                               .UserData = Culling.Get(),
-                              .Buffers = WriteLists,
+                              .Buffers = WriteVisibility,
+                          });
+    hz::AddFrameGraphPass(G,
+                          {
+                              .Name = "BuildDrawCommands",
+                              .Execute = [](const hz::FrameGraphContext& Pass, void* UserData)
+                              { static_cast<BuildDrawCommands*>(UserData)->Execute(Pass.Commands, Inputs(Pass).Draws); },
+                              .UserData = DrawCommandBuilder.Get(),
+                              .Buffers = BuildLists,
                           });
     T.TileLightBitMasks = hz::AddFrameGraphBuffer(G, ClusteredLighting::GetTileMaskDesc());
     const hz::FrameGraphBufferUse WriteMasks[] = { { T.TileLightBitMasks, Write } };
@@ -609,6 +614,7 @@ hz::SceneRenderer::SceneRenderer(RenderContext& RenderContext, RenderScene& Rend
 {
     ASSERT(Context.IsValid());
     Culling = hz::MakeUnique<FrustumCulling>(Context);
+    DrawCommandBuilder = hz::MakeUnique<BuildDrawCommands>(Context);
     SkinningCompute = hz::MakeUnique<SkinningPass>(Context);
     GBufferPass = hz::MakeUnique<GBuffer>(Context);
     Lighting = hz::MakeUnique<DeferredLighting>(Context);
@@ -783,8 +789,8 @@ void hz::SceneRenderer::Record(RenderViewState& State, const GPUTexture& Target,
     hz::SetFrameGraphPassEnabled(Graph, State.TransparencyPass, GTransparency.GetBool());
     hz::SetFrameGraphPassEnabled(Graph, State.TemporalAAPass, GTemporalAA.GetBool());
     hz::SetFrameGraphTextureImport(Graph, Targets.Output, &Target);
-    // Stands for all of this frame's lists; passes fetch the individual lists from the draw list itself.
-    hz::SetFrameGraphBufferImport(Graph, Targets.DrawLists, &Draws.GetCommands(Draws.GetOpaqueList()));
+    hz::SetFrameGraphBufferImport(Graph, Targets.PrimitiveVisibility, &Draws.GetPrimitiveVisibility());
+    hz::SetFrameGraphBufferImport(Graph, Targets.DrawLists, &Draws.GetDrawCounts());
     // Stands for every skinned stream; the passes fetch the streams through the draw list.
     hz::SetFrameGraphBufferImport(Graph, Targets.SkinnedVertices, Frame.Buffer);
     hz::SetFrameGraphPassEnabled(Graph, State.SkinningGraphPass, FirstView && Skinning.GetJobCount() > 0);

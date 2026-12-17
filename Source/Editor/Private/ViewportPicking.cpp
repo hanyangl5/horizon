@@ -171,12 +171,6 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
                               const hz::GPUSampler& Sampler, bool TransparentEnabled, hz::RenderPrimitiveID Selected,
                               const hz::GPUTexture& Target, const hz::GPUTexture& Depth, uint32_t OriginX, uint32_t OriginY)
 {
-    const hz::GPUBuffer* Lists[] = { &Draws.GetCommands(Draws.GetOpaqueList()), &Draws.GetCommands(Draws.GetTransparentList()) };
-    const uint32_t       Count = TransparentEnabled ? 2u : 1u;
-    for (uint32_t I = 0; I < Count; ++I)
-    {
-        Cmd.Indirect(*Lists[I]);
-    }
     Cmd.BeginRendering({
         .colorAttachments = { { .pTexture = &Target, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } },
         .depthAttachment = { .pTexture = &Depth,
@@ -198,9 +192,10 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
             { Cmd.Read(Frame), Cmd.Read(Gpu.instances), Cmd.Read(Gpu.materials), UINT32_MAX, Sampler.GetIndex() },
             Geometry.BindingSlot);
         Cmd.SetRootConstant({ Cmd.Read(Draws.GetDrawData()) }, Geometry.DrawSlot);
-        for (uint32_t I = 0; I < Count; ++I)
+        Draws.DrawIndirect(Cmd, Draws.GetOpaqueList());
+        if (TransparentEnabled)
         {
-            Cmd.DrawIndirect(*Lists[I], 0, Draws.GetCount());
+            Draws.DrawIndirect(Cmd, Draws.GetTransparentList());
         }
     }
     Cmd.EndRendering();

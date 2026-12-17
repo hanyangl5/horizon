@@ -369,7 +369,8 @@ public:
 
     void Draw(uint32_t vertexCount, uint32_t firstVertex = 0);
     void DrawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, uint32_t firstVertex = 0);
-    void DrawIndirect(const GPUBuffer& buffer, uint64_t offset, uint32_t drawCount);
+    void DrawIndirect(const GPUBuffer& Buffer, uint64_t Offset, uint32_t MaxDrawCount, const GPUBuffer* CountBuffer = nullptr,
+                      uint64_t CountOffset = 0);
     void DrawIndexedIndirect(const GPUBuffer& buffer, uint64_t offset, uint32_t drawCount);
     void Dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
     void DispatchIndirect(const GPUBuffer& buffer, uint64_t offset);

@@ -210,25 +210,35 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
         context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
                                                         .sourceDirectory = DirectoryOtherFiles,
                                                         .pFileName = "Geometry/FrustumCulling.slang" } });
+    hz::GPUPipeline build =
+        context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
+                                                        .sourceDirectory = DirectoryOtherFiles,
+                                                        .pFileName = "Geometry/BuildDrawCommands.slang" } });
+    ASSERT_TRUE(build.IsValid());
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
     ASSERT_TRUE(pipeline.IsValid());
     FrameData          camera = { .Eye = Vector4(0, 0, 0, 1) };
-    hz::RenderInstance instances[5];
+    // Sparse slots straddle mask boundaries. Multiple draws share each instance, spanning several waves.
+    constexpr uint32_t slots[] = { 0, 31, 32, 63, 66 };
+    constexpr uint32_t InstanceCount = 67, DrawCount = 69, MaskCount = (InstanceCount + 31) / 32;
+    hz::RenderInstance instances[InstanceCount];
     const float        bounds[5][6] = { { -.2f, -.2f, .2f, .2f, .2f, .8f },
                                         { 1.1f, 0, .2f, 1.5f, .2f, .8f },
                                         { 0, 0, -.8f, .2f, .2f, -.2f },
                                         { -.2f, -.2f, .2f, .2f, .2f, .8f },
                                         { -2, -2, -1, 2, 2, 2 } };
-    uint32_t drawData[5][12] = {};
-    // Draw i uses material i; only draw 3 is blended.
+    hz::GpuDrawData    drawData[DrawCount] = {};
     for (uint32_t i = 0; i < 5; ++i)
     {
-        memcpy(instances[i].bounds.minimum, bounds[i], 12);
-        memcpy(instances[i].bounds.maximum, bounds[i] + 3, 12);
-        drawData[i][0] = i;
-        drawData[i][1] = i;
-        drawData[i][3] = i == 3 ? 2u : 0u;
-        drawData[i][11] = 3 * (i + 1);
+        instances[slots[i]].id = { slots[i], 1 };
+        memcpy(instances[slots[i]].bounds.minimum, bounds[i], 12);
+        memcpy(instances[slots[i]].bounds.maximum, bounds[i] + 3, 12);
+    }
+    for (uint32_t i = 0; i < DrawCount; ++i)
+    {
+        drawData[i].Instance = slots[i % 5];
+        drawData[i].Category = i % 5 == 3 ? 2u : i % 2;
+        drawData[i].IndexCount = i == 5 ? 0 : 3 * (i + 1);
     }
     const auto input = [&](const void* data, uint32_t Size, uint32_t stride = 0)
     {
@@ -245,11 +255,22 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
     hz::GPUBuffer instanceBuffer = input(instances, sizeof(instances));
     hz::GPUBuffer drawBuffer = input(drawData, sizeof(drawData), sizeof(hz::GpuDrawData));
     constexpr uint32_t ListCount = 3;
+    constexpr uint32_t ListBytes = DrawCount * sizeof(hz::IndirectDrawCommand);
+    const auto         storage = [&](uint32_t count)
+    {
+        return context.CreateBuffer({ .Size = count * sizeof(uint32_t),
+                                      .ElementCount = count,
+                                      .StructStride = sizeof(uint32_t),
+                                      .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                      .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                      .Descriptors = DESCRIPTOR_TYPE_BUFFER | DESCRIPTOR_TYPE_RW_BUFFER });
+    };
+    hz::GPUBuffer visibility = storage(MaskCount), counts = storage(ListCount);
     hz::GPUBuffer outputs[ListCount];
     for (hz::GPUBuffer& buffer : outputs)
     {
-        buffer = context.CreateBuffer({ .Size = 5 * sizeof(hz::IndirectDrawCommand),
-                                        .ElementCount = 5,
+        buffer = context.CreateBuffer({ .Size = ListBytes,
+                                        .ElementCount = DrawCount,
                                         .StructStride = sizeof(hz::IndirectDrawCommand),
                                         .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                         .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
@@ -263,7 +284,7 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
     for (uint32_t i = 0; i < ListCount; ++i)
         filters[i].CommandsUav = outputs[i].GetUavIndex();
     hz::GPUBuffer  filterBuffer = input(filters, sizeof(filters), sizeof(hz::DrawList));
-    hz::GPUBuffer  readback = context.CreateBuffer({ .Size = ListCount * 100,
+    hz::GPUBuffer  readback = context.CreateBuffer({ .Size = ListCount * ListBytes + (ListCount + MaskCount) * sizeof(uint32_t),
                                                      .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                      .StartState = RESOURCE_STATE_COPY_DEST,
                                                      .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
@@ -282,8 +303,8 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
         {
             for (uint32_t i = 0; i < 5; ++i)
             {
-                memcpy(instances[i].bounds.minimum, perspectiveBounds[i], 12);
-                memcpy(instances[i].bounds.maximum, perspectiveBounds[i] + 3, 12);
+                memcpy(instances[slots[i]].bounds.minimum, perspectiveBounds[i], 12);
+                memcpy(instances[slots[i]].bounds.maximum, perspectiveBounds[i] + 3, 12);
             }
             const Matrix4 pose = cameraCase == 1 ? Matrix4::translation(Vector3(3, 0, 2))
                                                  : Matrix4::translation(Vector3(9, 0, 2)) * Matrix4::rotationY(-PI / 4.0f);
@@ -298,37 +319,70 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
             SCOPED_TRACE(culling);
             hz::CommandList& commands = context.AcquireCommandList();
             commands.SetPipeline(pipeline);
-            const CullingConstants constants = { .DrawsSrv = drawBuffer.GetSrvIndex(),
-                                                 .InstancesSrv = instanceBuffer.GetSrvIndex(),
-                                                 .DrawListsSrv = filterBuffer.GetSrvIndex(),
+            const CullingConstants constants = { .InstancesSrv = commands.Read(instanceBuffer),
+                                                 .InstanceCount = InstanceCount,
+                                                 .PrimitiveVisibilityUav = commands.Write(visibility),
+                                                 .DrawCountsUav = commands.Write(counts),
                                                  .DrawListCount = ListCount,
-                                                 .DrawCount = 5,
                                                  .CullingEnabled = culling ? 1u : 0u,
+                                                 .GroupsX = 2,
                                                  .ViewFrustum = BuildFrustum(camera.ViewProjection, camera.InverseViewProjection) };
             commands.SetRootConstants(constants);
-            commands.Read({ &drawBuffer, &instanceBuffer, &filterBuffer });
+            // Force a second row with one unused group, without allocating millions of instances.
+            commands.Dispatch(constants.GroupsX, 2);
+            commands.SetPipeline(build);
+            const BuildDrawConstants binding = { .DrawsSrv = commands.Read(drawBuffer),
+                                                 .PrimitiveVisibilitySrv = commands.Read(visibility),
+                                                 .DrawListsSrv = commands.Read(filterBuffer),
+                                                 .DrawCountsUav = commands.Write(counts),
+                                                 .DrawCount = DrawCount,
+                                                 .DrawListCount = ListCount,
+                                                 .GroupsX = 1 };
+            commands.SetRootConstants(binding);
             commands.Write({ &outputs[0], &outputs[1], &outputs[2] });
-            commands.Dispatch(1, 1, 1);
+            commands.Dispatch(binding.GroupsX, (DrawCount + 63) / 64);
             for (uint32_t i = 0; i < ListCount; ++i)
-            {
-                commands.CopyBuffer(readback, i * 100, outputs[i], 0, 100);
-            }
+                commands.CopyBuffer(readback, i * ListBytes, outputs[i], 0, ListBytes);
+            commands.CopyBuffer(readback, ListCount * ListBytes, counts, 0, ListCount * sizeof(uint32_t));
+            commands.CopyBuffer(readback, ListCount * ListBytes + ListCount * sizeof(uint32_t), visibility, 0,
+                                MaskCount * sizeof(uint32_t));
             context.Wait(context.Submit(commands));
-            const uint32_t* data = (const uint32_t*)readback.Get()->pCpuMappedAddress;
+            const auto* data = (const hz::IndirectDrawCommand*)readback.Get()->pCpuMappedAddress;
             ASSERT_NE(data, nullptr);
+            const uint32_t* sizes = (const uint32_t*)(data + ListCount * DrawCount);
+            uint32_t        masks[MaskCount] = {};
             for (uint32_t i = 0; i < 5; ++i)
-            {
-                const bool visible = !culling || (visibleMasks[cameraCase] & (1u << i));
-                const bool opaque = i != 3;
-                const bool expected[ListCount] = { visible && opaque, visible && !opaque, opaque };
-                for (uint32_t stream = 0; stream < ListCount; ++stream)
+                if (!culling || (visibleMasks[cameraCase] & (1u << i)))
                 {
-                    const uint32_t* args = data + stream * 25 + i * 5;
-                    EXPECT_EQ(args[0], i);
-                    EXPECT_EQ(args[1], 3 * (i + 1));
-                    EXPECT_EQ(args[2], uint32_t(expected[stream])) << "list " << stream;
-                    EXPECT_EQ(args[3], 0u);
-                    EXPECT_EQ(args[4], 0u);
+                    masks[slots[i] / 32] |= 1u << (slots[i] % 32);
+                }
+            for (uint32_t i = 0; i < MaskCount; ++i)
+            {
+                EXPECT_EQ(sizes[ListCount + i], masks[i]);
+            }
+
+            for (uint32_t stream = 0; stream < ListCount; ++stream)
+            {
+                SCOPED_TRACE(stream);
+                ASSERT_LE(sizes[stream], DrawCount);
+                bool present[DrawCount] = {};
+                for (uint32_t j = 0; j < sizes[stream]; ++j)
+                {
+                    const hz::IndirectDrawCommand& command = data[stream * DrawCount + j];
+                    ASSERT_LT(command.DrawId, DrawCount);
+                    EXPECT_FALSE(present[command.DrawId]);
+                    present[command.DrawId] = true;
+                    EXPECT_EQ(command.VertexCount, drawData[command.DrawId].IndexCount);
+                    EXPECT_EQ(command.InstanceCount, 1u);
+                    EXPECT_EQ(command.StartVertex, 0u);
+                    EXPECT_EQ(command.StartInstance, 0u);
+                }
+                for (uint32_t i = 0; i < DrawCount; ++i)
+                {
+                    const bool visible = !culling || (visibleMasks[cameraCase] & (1u << (i % 5)));
+                    const bool opaque = i % 5 != 3;
+                    const bool expected[] = { visible && opaque, visible && !opaque, opaque };
+                    EXPECT_EQ(present[i], expected[stream] && drawData[i].IndexCount != 0) << "draw " << i;
                 }
             }
         }
@@ -404,7 +458,8 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
 
     hz::GpuDrawList     draws(context);
-    FrustumCulling  culling(context);
+    FrustumCulling      culling(context);
+    BuildDrawCommands   buildCommands(context);
     RayTracingScene rayScene(context);
 
     const char      source[] = R"hlsl(
@@ -435,7 +490,13 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
                                                   .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                                   .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
                                                   .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
-    hz::GPUBuffer readback = context.CreateBuffer({ .Size = 96,
+    struct Readback
+    {
+        uint32_t                Hits[4];
+        hz::IndirectDrawCommand Opaque[4];
+        uint32_t                OpaqueCount;
+    };
+    hz::GPUBuffer readback = context.CreateBuffer({ .Size = sizeof(Readback),
                                                     .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                     .StartState = RESOURCE_STATE_COPY_DEST,
                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
@@ -463,6 +524,9 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
         gpu.Upload(commands);
         draws.Prepare(view);
         culling.Execute(commands, camera, view, draws);
+        buildCommands.Execute(commands, draws);
+        commands.CopyBuffer(readback, offsetof(Readback, OpaqueCount), draws.GetDrawCounts(),
+                            draws.GetOpaqueList().index * sizeof(uint32_t), sizeof(uint32_t));
         rayScene.Update(commands, view, draws);
         EXPECT_EQ(rayScene.GetSceneTLAS().GetInstanceCount(), pass < 3 ? 3 - pass : 0);
         EXPECT_EQ(draws.GetGeometries().Count, pass < 2 ? 2u : (pass == 2 ? 1u : 0u));
@@ -487,25 +551,32 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
             commands.SetRootConstant({ commands.Read(rayScene.GetSceneTLAS()), commands.Write(output) });
             commands.Dispatch(1, 1, 1);
             commands.CopyBuffer(readback, 0, output, 0, 16);
-            commands.CopyBuffer(readback, 16, draws.GetCommands(draws.GetOpaqueList()), 0, prepared.Count * sizeof(hz::IndirectDrawCommand));
+            commands.CopyBuffer(readback, offsetof(Readback, Opaque), draws.GetCommands(draws.GetOpaqueList()), 0,
+                                prepared.Count * sizeof(hz::IndirectDrawCommand));
         }
 
         const hz::SubmitHandle submission = context.Submit(commands);
         gpu.EndFrame(submission);
         context.Wait(submission);
+        const Readback& values = *(const Readback*)readback.Get()->pCpuMappedAddress;
         if (pass < 3)
         {
-            const uint32_t* values = (const uint32_t*)readback.Get()->pCpuMappedAddress;
             for (uint32_t i = 0; i < 4; ++i)
             {
-                EXPECT_EQ(values[i], expected[i]) << "pass " << pass << ", ray " << i;
+                EXPECT_EQ(values.Hits[i], expected[i]) << "pass " << pass << ", ray " << i;
             }
             ASSERT_NE(expected[3], UINT32_MAX);
-            EXPECT_EQ(values[4 + expected[3] * 5 + 2], 0u); // Offscreen raster Draw still received a ray hit.
+            // A ray can still hit an offscreen draw omitted from the compact raster list.
+            ASSERT_LE(values.OpaqueCount, draws.GetCount());
+            for (uint32_t j = 0; j < values.OpaqueCount; ++j)
+            {
+                EXPECT_NE(values.Opaque[j].DrawId, expected[3]);
+            }
         }
         else
         {
             EXPECT_FALSE(rayScene.GetSceneTLAS().IsValid());
+            EXPECT_EQ(values.OpaqueCount, 0u);
         }
     }
 }
@@ -636,7 +707,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
                                                      .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
                                                      .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
                                                      .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
-    hz::GPUBuffer    readback = context.CreateBuffer({ .Size = 32,
+    hz::GPUBuffer    readback = context.CreateBuffer({ .Size = 48,
                                                        .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
                                                        .StartState = RESOURCE_STATE_COPY_DEST,
                                                        .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
@@ -728,9 +799,16 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     materials[1].AlphaMode = 2;
     materials[0].BaseColorFactor[3] = materials[1].BaseColorFactor[3] = 0;
     hz::GPUBuffer    overlap = input(instances, sizeof(instances)), cutout = input(materials, sizeof(materials));
+    const uint32_t   drawCounts[] = { 2, 2, 2, 2, 1, 0 };
+    hz::GPUBuffer    countBuffer = context.CreateBuffer({ .Size = sizeof(drawCounts),
+                                                          .pInitialData = drawCounts,
+                                                          .initialDataSize = sizeof(drawCounts),
+                                                          .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                          .StartState = RESOURCE_STATE_INDIRECT_ARGUMENT,
+                                                          .Descriptors = DESCRIPTOR_TYPE_INDIRECT_BUFFER });
     hz::CommandList& picks = context.AcquireCommandList();
-    const uint32_t   x[] = { 16, 48, 63, 16 };
-    for (uint32_t i = 0; i < 4; ++i)
+    const uint32_t   x[] = { 16, 48, 63, 16, 48, 16 };
+    for (uint32_t i = 0; i < TF_ARRAY_COUNT(x); ++i)
     {
         const hz::GPUBuffer& objects = i == 3 ? overlap : instanceBuffer;
         const hz::GPUBuffer& surfaces = i == 3 ? cutout : materialBuffer;
@@ -745,7 +823,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
         picks.SetScissor(0, 0, 8, 8);
         picks.SetPipeline(pick);
         picks.SetRootConstant({ constants, 12 });
-        picks.DrawIndirect(indirect, 0, 2);
+        picks.DrawIndirect(indirect, 0, 2, &countBuffer, i * sizeof(uint32_t));
         picks.EndRendering();
         picks.SetPipeline(readPick);
         picks.SetRootConstant({ ids.GetSrvIndex(), result.GetUavIndex(), x[i] & 7u, 0 });
@@ -762,6 +840,8 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     EXPECT_EQ(pixels[5], 0u); // Background has no generation.
     EXPECT_EQ(pixels[6], 1u);
     EXPECT_EQ(pixels[7], 15u);
+    EXPECT_EQ(pixels[9], 0u);  // Only draw 0 executed, so draw 1's pixel is empty.
+    EXPECT_EQ(pixels[11], 0u); // A zero count also hides draw 0.
 
     hz::GPUTexture mask = context.CreateTexture({ .Width = 64, .Height = 64, .Format = hz::Format::R8_UNORM,
                                                   .StartState = RESOURCE_STATE_RENDER_TARGET, .Descriptors = DESCRIPTOR_TYPE_TEXTURE,

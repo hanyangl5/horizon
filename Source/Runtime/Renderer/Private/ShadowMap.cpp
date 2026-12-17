@@ -112,7 +112,6 @@ void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, co
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ShadowMap::Execute");
     Commands.BeginGpuTimestamp("Shadow Map");
-    Commands.Indirect(Draws.GetCommands(Draws.GetShadowCasterList()));
     Commands.BeginRendering({ .depthAttachment = { .pTexture = &Depth,
                                                    .loadAction = LOAD_ACTION_CLEAR,
                                                    .storeAction = STORE_ACTION_STORE,
@@ -130,10 +129,7 @@ void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, co
     };
     Commands.SetRootConstants(Binding);
     Commands.SetRootConstant({ Commands.Read(Draws.GetDrawData()) }, GeometryDrawSlot);
-    if (Draws.GetCount())
-    {
-        Commands.DrawIndirect(Draws.GetCommands(Draws.GetShadowCasterList()), 0, Draws.GetCount());
-    }
+    Draws.DrawIndirect(Commands, Draws.GetShadowCasterList());
     Commands.EndRendering();
     Commands.EndGpuTimestamp();
 }

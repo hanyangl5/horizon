@@ -36,7 +36,7 @@ World Foundation 是 GPU-driven geometry、light culling、path tracing 和 Edit
 | `RenderMeshBatch` | RenderPrimitive × submesh，带解析后的材质 | `FMeshBatch` |
 | `RenderLight` / `RenderCamera` | 提取后的光源、相机记录 | `FLightSceneInfo` / `FViewInfo` 的输入 |
 | `GpuScene` | RenderScene 和资产表在 GPU 上的唯一常驻副本 | `FGPUScene` |
-| `GpuDrawList` | 每帧 draw 数据和按 `DrawListFilter` 注册的 indirect 列表 | `FMeshDrawCommand` / SRP renderer list |
+| `GpuDrawList` | 每帧 draw 数据、实例可见性位图和各 indirect 列表及其计数 | `FMeshDrawCommand` / SRP renderer list |
 | `GpuAssetTables` | Mesh、顶点流、submesh、材质、纹理的 GPU 间接表 | GPUScene 的 primitive/material 数据 |
 | `GpuMeshID` / `GpuMaterialID` / `GpuTextureID` | 资产表中的强类型索引，复用 AssetHandle 的 index 与 generation | — |
 
@@ -84,7 +84,7 @@ World Foundation 是 GPU-driven geometry、light culling、path tracing 和 Edit
 
 ## Non-goals
 
-当前不实现完整 Editor、prefab、scripting、network replication、自动多线程 ECS 调度、实例级 GPU 剔除、path tracing 或分布式 cooking。设计需要为这些功能保留稳定边界，但不提前实现其内部机制。
+当前不实现完整 Editor、prefab、scripting、network replication、自动多线程 ECS 调度、path tracing 或分布式 cooking。设计需要为这些功能保留稳定边界，但不提前实现其内部机制。
 
 ## Architecture
 
@@ -404,13 +404,13 @@ RenderMeshBatch (RenderMeshBatchID)  = RenderPrimitive × Submesh
 - 这三个 ID 都**不持久化**（回收后 generation 递增即可能变化），可保持私有；跨帧/跨存档的稳定引用一律用 `Guid`/`AssetID`。
 - **不做显式 compaction**：有 active list 后通常无需压紧稳定 索引；真要消除长期空洞时，compaction 是显式非热路径操作，需重建 + 广播 remap。
 
-Draw 由 GPU 剔除写入 indirect 列表；后续 GPU-driven geometry 复用相同 buffer layout 和 dirty update，不再重新定义场景输入。
+GPU 只压紧 indirect 命令。每条命令的 `DrawId` 仍指向原始 `GpuDrawData`，光追可继续访问视锥外的几何体。
 
 ### GPU-driven 边界
 
 1. **instance 层已是一等公民**：transform 在 `RenderInstance`，索引关系为 `primitive → instance range → instanceIndices[] → RenderInstance`。当前每个 primitive 恰好一个 instance；多实例可以占用不连续索引，不改变 layout。
 2. **layout 支持稀疏 dirty，上传策略可换**：当前排序并合并 range 后批量拷贝；GPU scatter 是 profile 后的优化，不影响场景 buffer。
-3. **visibility 由 GPU 产出**：RenderPrimitive/RenderMeshBatch 不存 CPU visibility。`GpuDrawList`（Scene 模块）把 RenderScene 展开为 draw 数据并拥有 indirect 列表；列表通过 `DrawListFilter`（alpha mode、材质 tag、是否参与视锥剔除）注册，类似 SRP 的 renderer list。剔除 pass 留在 Renderer 中，一次 dispatch 填写全部列表，以后可替换为 HZB/实例级剔除而不改动绘制 pass。
+3. **GPU 可见性与命令构建**。`FrustumCulling` 按 `RenderInstance` 槽位写入 `PrimitiveVisibility`，同一实例的子网格共用一个 bit。`BuildDrawCommands` 按材质类别和可见性筛选并压紧各列表，阴影列表跳过相机视锥测试。`DrawIndirect` 从 GPU 读取各列表的有效命令数。
 
 ## Editor contract
 

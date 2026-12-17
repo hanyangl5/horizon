@@ -2,6 +2,8 @@
 #include "RendererConstants.h"
 #include "Profiler/IProfiler.h"
 
+static constexpr uint32_t MaxGroupsX = 65535;
+
 CullingFrustum BuildFrustum(const Matrix4& ViewProjection, const Matrix4& InverseViewProjection)
 {
     CullingFrustum Result = {};
@@ -35,30 +37,55 @@ void FrustumCulling::Execute(hz::CommandList& Commands, const FrameData& Camera,
                              bool Culling)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("FrustumCulling::Execute");
-    const uint32_t Count = Draws.GetCount();
-    if (!Count)
+    const uint32_t InstanceCount = View.Scene.GetInstances().Count;
+    const uint32_t GroupCount = hz::GpuDrawList::VisibilityMaskCount(InstanceCount);
+    Commands.BeginGpuTimestamp("GPU Frustum Culling");
+    Commands.SetPipeline(Pipeline);
+    const CullingConstants Binding = { .InstancesSrv = Commands.Read(View.GpuScene.GetBuffers().instances),
+                                       .InstanceCount = InstanceCount,
+                                       .PrimitiveVisibilityUav = Commands.Write(Draws.GetPrimitiveVisibility()),
+                                       .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
+                                       .DrawListCount = Draws.GetListCount(),
+                                       .CullingEnabled = Culling ? 1u : 0u,
+                                       .GroupsX = TF_MIN(GroupCount, MaxGroupsX),
+                                       .ViewFrustum = BuildFrustum(Camera.ViewProjection, Camera.InverseViewProjection) };
+    Commands.SetRootConstants(Binding);
+    // Even an empty view must reset the list counters.
+    static_assert(hz::GpuDrawList::MaxLists <= hz::GpuDrawList::InstancesPerMask);
+    Commands.Dispatch(Binding.GroupsX, (GroupCount + MaxGroupsX - 1) / MaxGroupsX);
+    Commands.EndGpuTimestamp();
+}
+
+BuildDrawCommands::BuildDrawCommands(hz::RenderContext& Context)
+{
+    Pipeline = Context.CreateComputePipeline(
+        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.BuildDrawCommands" } },
+                          .pFileName = "Geometry/BuildDrawCommands.slang" },
+          .Name = "Renderer.BuildDrawCommands" });
+    ASSERT(Pipeline.IsValid());
+}
+
+void BuildDrawCommands::Execute(hz::CommandList& Commands, const hz::GpuDrawList& Draws)
+{
+    if (!Draws.GetCount())
     {
         return;
     }
-    const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
-    const hz::GPUBuffer&       DrawData = Draws.GetDrawData();
-    const hz::GPUBuffer&       DrawLists = Draws.GetDrawLists();
-    const uint32_t             ListCount = Draws.GetListCount();
-    Commands.BeginGpuTimestamp("GPU Frustum Culling");
+    Commands.BeginGpuTimestamp("Build Draw Commands");
     Commands.SetPipeline(Pipeline);
-    const CullingConstants Binding = { .DrawsSrv = Commands.Read(DrawData),
-                                       .InstancesSrv = Commands.Read(Gpu.instances),
-                                       .DrawListsSrv = Commands.Read(DrawLists),
-                                       .DrawListCount = ListCount,
-                                       .DrawCount = Count,
-                                       .CullingEnabled = Culling ? 1u : 0u,
-                                       .ViewFrustum = BuildFrustum(Camera.ViewProjection, Camera.InverseViewProjection) };
+    const uint32_t           GroupCount = (Draws.GetCount() + 63) / 64;
+    const BuildDrawConstants Binding = { .DrawsSrv = Commands.Read(Draws.GetDrawData()),
+                                         .PrimitiveVisibilitySrv = Commands.Read(Draws.GetPrimitiveVisibility()),
+                                         .DrawListsSrv = Commands.Read(Draws.GetDrawLists()),
+                                         .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
+                                         .DrawCount = Draws.GetCount(),
+                                         .DrawListCount = Draws.GetListCount(),
+                                         .GroupsX = TF_MIN(GroupCount, MaxGroupsX) };
     Commands.SetRootConstants(Binding);
-    for (uint32_t List = 0; List < ListCount; ++List)
+    for (uint32_t List = 0; List < Draws.GetListCount(); ++List)
     {
         Commands.Write(Draws.GetCommands({ List }));
     }
-
-    Commands.Dispatch((Count + 63) / 64, 1, 1);
+    Commands.Dispatch(Binding.GroupsX, (GroupCount + MaxGroupsX - 1) / MaxGroupsX);
     Commands.EndGpuTimestamp();
 }

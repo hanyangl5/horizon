@@ -35,7 +35,7 @@ struct GpuDrawData
     uint32_t IndexCount;
 };
 
-// One indirect command slot written by the renderer's culling shader. Matches IndirectDrawCommand in
+// One compacted command. DrawId indexes the original GpuDrawData array. Matches IndirectDrawCommand in
 // Common/Culling.slang: the INDIRECT_CONSTANT draw id followed by the INDIRECT_DRAW arguments. The vertex count is the
 // submesh index count because the vertex shader pulls the real indices from the index SRV.
 struct IndirectDrawCommand
@@ -48,7 +48,7 @@ struct IndirectDrawCommand
 };
 static_assert(sizeof(IndirectDrawCommand) == 5 * sizeof(uint32_t));
 
-// Selects the draws of one indirect list, like an SRP renderer list. Uploaded as-is for the renderer's culling shader.
+// Selects the draws of one indirect list, like an SRP renderer list. Uploaded as-is for BuildDrawCommands.
 struct DrawList
 {
     // Bit (1 << RenderCategory) for every category the list accepts.
@@ -73,17 +73,21 @@ struct DrawGeometry
     uint32_t         PreviousIndex = UINT32_MAX; // Geometry index in the preceding revision.
 };
 
-// Flattens the render scene into per-draw data and owns the indirect lists that the renderer's culling fills. Every list
-// holds one indirect command per draw, with zero instances for draws its filter rejects, so draw ids stay valid across lists.
+// The complete draw table is shared by rasterization and RT. Only the indirect lists are compacted.
 class GpuDrawList
 {
 public:
     static constexpr uint32_t MaxLists = 8;
+    static constexpr uint32_t InstancesPerMask = 32;
+    static constexpr uint32_t VisibilityMaskCount(uint32_t Instances)
+    {
+        return Instances ? (Instances + InstancesPerMask - 1) / InstancesPerMask : 1;
+    }
 
     explicit GpuDrawList(RenderContext& Context);
     // Lists are registered at initialization.
     DrawListID         AddList(const DrawList& List);
-    // Builds and uploads this frame's draw data. The lists stay unwritten until a culling pass fills them.
+    // Builds and uploads this frame's draw data. BuildDrawCommands fills the indirect lists.
     void               Prepare(const SceneView&);
     // Draw indices refer to the complete draw data.
     Span<GpuDrawData>  GetDraws() const { return { DrawData.GetData(), DrawData.Size() }; }
@@ -92,6 +96,10 @@ public:
     uint64_t           GetGeometryRevision() const { return GeometryRevision; }
     const GPUBuffer&   GetDrawData() const { return *CurrentDrawData; }
     const GPUBuffer&   GetCommands(DrawListID List) const { return ListBuffers[List.index]; }
+    const GPUBuffer&   GetDrawCounts() const { return DrawCounts; }
+    // Each primitive instance has one visibility bit shared by all its submeshes.
+    const GPUBuffer&   GetPrimitiveVisibility() const { return PrimitiveVisibility; }
+    void               DrawIndirect(CommandList& Commands, DrawListID List) const;
     // The renderer's standard lists, registered at construction.
     DrawListID         GetOpaqueList() const { return OpaqueList; }
     DrawListID         GetTransparentList() const { return TransparentList; }
@@ -112,6 +120,8 @@ private:
     const GPUBuffer*                CurrentDrawData = nullptr;
     FixedArray<GPUBuffer, MaxLists> ListBuffers;
     GPUBuffer                       DrawListBuffer;
+    GPUBuffer                       DrawCounts;
+    GPUBuffer                       PrimitiveVisibility;
     uint32_t                        ListCapacity = 0;
     Array<GpuDrawData>              DrawData;
     Array<DrawGeometry>             Geometries;

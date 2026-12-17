@@ -1,27 +1,18 @@
 // Adapted from Cookbook Renderer/shaders/FrustumCulling.comp.slang.
 // Copyright (c) 2024 Packt. MIT license: ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
 #include "../Common/Culling.slang"
-#include "../Common/Material.slang"
 #include "../Common/SceneData.slang"
 
 cbuffer RootConstant0
 {
-    uint    DrawsSrv;
     uint    InstancesSrv;
-    uint    DrawListsSrv;
+    uint    InstanceCount;
+    uint    PrimitiveVisibilityUav;
+    uint    DrawCountsUav;
     uint    DrawListCount;
-    uint    DrawCount;
     uint    CullingEnabled;
+    uint    GroupsX;
     Frustum ViewFrustum;
-};
-
-// Matches DrawList in GpuDrawList.h. A draw enters a list when its render category bit is set in Categories; frustum culling
-// applies only to lists that ask for it.
-struct DrawList
-{
-    uint Categories;
-    uint FrustumCull;
-    uint CommandsUav;
 };
 
 // Conservative frustum vs AABB test. The frustum is precomputed on the CPU and its planes point inward.
@@ -49,44 +40,41 @@ bool IsAABBInFrustum(AABB Box, Frustum ViewFrustum)
     return all(FrustumMax >= Box.Minimum) && all(FrustumMin <= Box.Maximum);
 }
 
-// A draw enters a list when its category is accepted and the list either skips frustum culling or the draw is visible.
-bool IsDrawIncluded(DrawList List, RenderCategory Category, bool Visible)
-{
-    return (List.Categories & (1u << (uint)Category)) != 0 && (List.FrustumCull == 0 || Visible);
-}
+// The group overwrites one complete mask, including the unused bits in the final group.
+groupshared uint VisibleBits;
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
-void CSMain(uint3 ID : SV_DispatchThreadID)
+[numthreads(32, 1, 1)]
+void CSMain(uint Lane : SV_GroupIndex, uint3 Group : SV_GroupID)
 {
-    if (ID.x >= DrawCount)
-    {
+    const uint Mask = Group.y * GroupsX + Group.x;
+    if (Mask != 0 && Mask * 32 >= InstanceCount)
         return;
-    }
-    StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
-    ByteAddressBuffer             Instances = ResourceDescriptorHeap[InstancesSrv];
-    StructuredBuffer<DrawList>    DrawLists = ResourceDescriptorHeap[DrawListsSrv];
 
-    const GpuDrawData Draw = Draws[ID.x];
-    const AABB        Bounds = Instances.Load<RenderInstance>(Draw.Instance * sizeof(RenderInstance)).Bounds;
-    const bool        Visible = CullingEnabled == 0 || IsAABBInFrustum(Bounds, ViewFrustum);
-
-    // One thread owns one draw. It computes visibility once, then writes this draw's command into every registered list:
-    // each list has its own filter and command buffer, and DrawListCount is small (opaque, blended, shadow).
-    for (uint I = 0; I < DrawListCount; ++I)
+    const uint InstanceIndex = Mask * 32 + Lane;
+    // Reset the append counters before BuildDrawCommands without a separate clear dispatch.
+    if (InstanceIndex < DrawListCount)
     {
-        const DrawList List = DrawLists[I];
-        const bool     Included = IsDrawIncluded(List, Draw.Category, Visible);
+        RWStructuredBuffer<uint> DrawCounts = ResourceDescriptorHeap[DrawCountsUav];
+        DrawCounts[InstanceIndex] = 0;
+    }
 
-        // Each list holds one slot per draw, so rejected draws write zero instances and every draw id stays valid.
-        IndirectDrawCommand Command;
-        Command.DrawId = ID.x;
-        Command.VertexCount = Draw.IndexCount;
-        Command.InstanceCount = Included ? 1u : 0u;
-        Command.StartVertex = 0;
-        Command.StartInstance = 0;
+    if (Lane == 0)
+        VisibleBits = 0;
+    GroupMemoryBarrierWithGroupSync();
 
-        RWStructuredBuffer<IndirectDrawCommand> Commands = ResourceDescriptorHeap[List.CommandsUav];
-        Commands[ID.x] = Command;
+    if (InstanceIndex < InstanceCount)
+    {
+        ByteAddressBuffer Instances = ResourceDescriptorHeap[InstancesSrv];
+        const RenderInstance Instance = Instances.Load<RenderInstance>(InstanceIndex * sizeof(RenderInstance));
+        if (Instance.Id.x == InstanceIndex && (CullingEnabled == 0 || IsAABBInFrustum(Instance.Bounds, ViewFrustum)))
+            InterlockedOr(VisibleBits, 1u << Lane);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (Lane == 0)
+    {
+        RWStructuredBuffer<uint> PrimitiveVisibility = ResourceDescriptorHeap[PrimitiveVisibilityUav];
+        PrimitiveVisibility[Mask] = VisibleBits;
     }
 }
