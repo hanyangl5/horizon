@@ -14,7 +14,7 @@ static float QuantizeShadowExtent(float Extent)
     return Base * ceilf(Extent / Base * 8.0f) * 0.125f;
 }
 
-ShadowMap::ShadowMap(hz::RenderContext& Context)
+ShadowMap::ShadowMap(hz::RenderContext& Context): RenderPass(Context, "Shadow Map")
 {
     Pipeline = Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
                                                                             { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSShadow" } },
@@ -34,20 +34,8 @@ ShadowMap::ShadowMap(hz::RenderContext& Context)
     ASSERT(Pipeline.IsValid() && ShadowComparisonSampler.IsValid());
 }
 
-// Slots 0..7 of the RootConstant0 block shared with Geometry.slang.
-struct ShadowBindingConstants
-{
-    uint32_t DrawKey[2] = {};
-    uint32_t MaterialId = 0;
-    uint32_t FrameDataSrv;
-    uint32_t InstancesSrv;
-    uint32_t MaterialsSrv;
-    uint32_t TexturesSrv;
-    uint32_t MaterialSampler;
-};
-static_assert(sizeof(ShadowBindingConstants) == 8 * sizeof(uint32_t));
-
-Matrix4 ShadowMap::Prepare(const hz::SceneView& View, const Vector3& LightDirection, hz::FrameUploadBuffer& Upload)
+Matrix4 ShadowMap::Prepare(const hz::SceneView& View, const Vector3& LightDirection, hz::FrameUploadBuffer& Upload,
+                           hz::BufferSrv& ShadowCamera) const
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ShadowMap::Prepare");
     const Vector3 Z = -LightDirection;
@@ -107,28 +95,28 @@ Matrix4 ShadowMap::Prepare(const hz::SceneView& View, const Vector3& LightDirect
     return ViewProjection;
 }
 
-void ShadowMap::Execute(hz::CommandList& Commands, const hz::SceneView& View, const hz::GpuDrawList& Draws, const hz::GPUTexture& Depth)
+void ShadowMap::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out)
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("ShadowMap::Execute");
-    Commands.BeginGpuTimestamp("Shadow Map");
-    Commands.BeginRendering({ .depthAttachment = { .pTexture = &Depth,
-                                                   .loadAction = LOAD_ACTION_CLEAR,
-                                                   .storeAction = STORE_ACTION_STORE,
-                                                   .ClearValue = { .Depth = 1 } } });
-    Commands.SetPipeline(Pipeline);
-    Commands.SetViewport(0, 0, (float)Resolution, (float)Resolution);
-    Commands.SetScissor(0, 0, Resolution, Resolution);
-    const hz::GpuSceneBuffers&   Gpu = View.GpuScene.GetBuffers();
-    const ShadowBindingConstants Binding = {
-        .FrameDataSrv = Commands.Read(ShadowCamera),
-        .InstancesSrv = Commands.Read(Gpu.instances),
-        .MaterialsSrv = Commands.Read(Gpu.materials),
-        .TexturesSrv = Commands.Read(Gpu.textures),
-        .MaterialSampler = AlphaMaskSampler.GetIndex(),
-    };
-    Commands.SetRootConstants(Binding);
-    Commands.SetRootConstant({ Commands.Read(Draws.GetDrawData()) }, GeometryDrawSlot);
-    Draws.DrawIndirect(Commands, Draws.GetShadowCasterList());
-    Commands.EndRendering();
-    Commands.EndGpuTimestamp();
+    Out.Depth = FG.CreateTexture({ .Name = "Renderer.ShadowMap",
+                                   .Format = DepthFormat,
+                                   .Usage = hz::GraphTextureUsage::Depth,
+                                   .Width = Resolution,
+                                   .Height = Resolution });
+    hz::FrameGraphPass Pass = FG.AddPass(GetName());
+    Pass.Write(Out.Depth, RESOURCE_STATE_DEPTH_WRITE);
+    const GeometryBuffers Geometry = ReadGeometry(Pass, In, In.Draws.GetShadowCasterList());
+    Pass.Execute(
+        [this, Out, Geometry, &Draws = In.Draws](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            Cmd.SetPipeline(Pipeline);
+            Cmd.BeginRendering({ .depthAttachment = { .pTexture = Resources.GetTexture(Out.Depth),
+                                                      .loadAction = LOAD_ACTION_CLEAR,
+                                                      .storeAction = STORE_ACTION_STORE,
+                                                      .ClearValue = { .Depth = 1.0f } } });
+            Cmd.SetViewport(0, 0, float(Resolution), float(Resolution));
+            Cmd.SetScissor(0, 0, Resolution, Resolution);
+            Cmd.SetRootConstants(Geometry.GetConstants(Resources, AlphaMaskSampler), GeometryBindingSlot);
+            Draws.DrawIndirect(Cmd, Draws.GetShadowCasterList());
+            Cmd.EndRendering();
+        });
 }

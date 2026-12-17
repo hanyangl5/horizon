@@ -980,6 +980,7 @@ struct alignas(64) RenderTarget
     struct
     {
         DxDescriptorID Descriptors;
+        DxDescriptorID ReadOnlyDsv;
     } dx;
 #if defined(USE_MSAA_RESOLVE_ATTACHMENTS)
     RenderTarget* pResolveAttachment;
@@ -1955,6 +1956,7 @@ struct BindDepthTargetDesc
     uint32_t        overrideClearValue : 1;
     uint32_t        useArraySlice : 1;
     uint32_t        useMipSlice : 1;
+    uint32_t        ReadOnly : 1;
 };
 
 struct BindRenderTargetsDesc
@@ -2059,6 +2061,7 @@ FORGE_RENDERER_API void FORGE_CALLCONV cmdDrawIndexedInstanced(Cmd* pCmd, uint32
 FORGE_RENDERER_API void FORGE_CALLCONV cmdDispatch(Cmd* pCmd, uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ);
 
 // Transition Commands
+FORGE_RENDERER_API void FORGE_CALLCONV cmdActivateAlias(Cmd* CmdValue, Buffer* BufferValue, Texture* TextureValue);
 FORGE_RENDERER_API void FORGE_CALLCONV cmdResourceBarrier(Cmd* pCmd, uint32_t bufferBarrierCount, BufferBarrier* pBufferBarriers, uint32_t textureBarrierCount, TextureBarrier* pTextureBarriers, uint32_t rtBarrierCount, RenderTargetBarrier* pRtBarriers);
 
 // queue/fence/swapchain functions

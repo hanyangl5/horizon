@@ -1,24 +1,31 @@
 // GPU tests of the runtime renderer shaders and passes, built on the shared asset fixtures.
 #include "AssetTestFixtures.h"
 #include "../../Source/Runtime/Renderer/Private/RendererConstants.h"
-#include "../../Source/Runtime/Renderer/Private/DeferredLighting.h"
-#include "../../Source/Runtime/Renderer/Private/GTAO.h"
-#include "../../Source/Runtime/Renderer/Private/PostEffects.h"
-#include "../../Source/Runtime/Renderer/Private/TemporalAA.h"
-#include "../../Source/Runtime/Renderer/Private/Transparency.h"
-#include "../../Source/Runtime/Renderer/Private/ClusteredLighting.h"
-#include "Scene/GpuDrawList.h"
-#include "../../Source/Runtime/Renderer/Private/FrustumCulling.h"
-#include "../../Source/Runtime/Renderer/Private/RayTracingScene.h"
-#include "Renderer/SceneRenderer.h"
+#include "../../Source/Runtime/Renderer/Private/RenderPasses.h"
+#include "Renderer/GeometryBindings.h"
 #include "Core/ICVar.h"
 #include "Platform/IOperatingSystem.h"
 #include <bit>
 #include <cmath>
+#include <concepts>
+#include <fstream>
 #include <d3d12sdklayers.h>
 
 #define IMEMORY_FROM_HEADER
 #include "Core/IMemory.h"
+
+template<typename T>
+concept RendererPassContract =
+    std::derived_from<T, RenderPass> && requires(T& pass, hz::FrameGraph& graph, const typename T::Inputs& in, typename T::Outputs& out) {
+        { pass.AddPass(graph, in, out) } -> std::same_as<void>;
+        { pass.GetName() } -> std::same_as<const char*>;
+    };
+
+static_assert(RendererPassContract<SkinningPass> && RendererPassContract<FrustumCulling> && RendererPassContract<BuildDrawCommands>);
+static_assert(RendererPassContract<ClusteredLighting> && RendererPassContract<ShadowMap> && RendererPassContract<GBuffer>);
+static_assert(RendererPassContract<GTAO> && RendererPassContract<RayTracedEffects> && RendererPassContract<DeferredLighting>);
+static_assert(RendererPassContract<EnvironmentPass> && RendererPassContract<Transparency> && RendererPassContract<TemporalAA> &&
+              RendererPassContract<PostEffects>);
 
 class SlangCacheTest: public SceneAssetLoaderTest
 {
@@ -507,8 +514,18 @@ TEST_F(TypedAssetLiveTest, MeshletDrawsCullPerViewAndKeepIndexedShadows)
                                                         .Descriptors = DESCRIPTOR_TYPE_BUFFER });
         hz::CommandList& cmd = context.AcquireCommandList();
         gpu.Upload(cmd);
-        culling.Execute(cmd, camera, view, draws);
-        builder.Execute(cmd, view, draws, { &frame, frame.GetSrvIndex() }, pass >= 4);
+        hz::FrameGraph graph(&context);
+        ASSERT_TRUE(graph.Begin(ids.GetWidth(), ids.GetHeight()));
+        FrustumCulling::Outputs visibility;
+        culling.AddPass(graph, { .Camera = camera, .View = view, .Draws = draws }, visibility);
+        BuildDrawCommands::Outputs built;
+        builder.AddPass(
+            graph,
+            { .View = view, .Draws = draws, .Frame = { &frame, frame.GetSrvIndex() }, .Culling = visibility, .ConeCulling = pass >= 4 },
+            built);
+        EXPECT_EQ(built.Counts.Index, graph.Import(draws.GetDrawCounts(), true).Index);
+        ASSERT_TRUE(graph.Execute(cmd));
+        EXPECT_TRUE(visibility.PrimitiveVisibility.IsValid());
         cmd.BeginRendering(
             { .colorAttachments = { { .pTexture = &ids, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } } });
         cmd.SetViewport(0, 0, 32, 32);
@@ -702,8 +719,14 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
 
         gpu.Upload(commands);
         draws.Prepare(view);
-        culling.Execute(commands, camera, view, draws);
-        buildCommands.Execute(commands, view, draws, {}, false);
+        hz::FrameGraph graph(&context);
+        ASSERT_TRUE(graph.Begin(1, 1));
+        FrustumCulling::Outputs visibility;
+        culling.AddPass(graph, { .Camera = camera, .View = view, .Draws = draws }, visibility);
+        BuildDrawCommands::Outputs built;
+        buildCommands.AddPass(graph, { .View = view, .Draws = draws, .Culling = visibility }, built);
+        EXPECT_EQ(built.Counts.Index, graph.Import(draws.GetDrawCounts(), true).Index);
+        ASSERT_TRUE(graph.Execute(commands));
         commands.CopyBuffer(readback, offsetof(Readback, OpaqueCount), draws.GetDrawCounts(),
                             draws.GetOpaqueList().index * sizeof(uint32_t), sizeof(uint32_t));
         rayScene.Update(commands, view, draws);
@@ -1273,6 +1296,28 @@ static const char kCookbookTextureReadback[] = R"hlsl(
     }
 )hlsl";
 
+static void CheckRendererDevice(ID3D12Resource* resource)
+{
+    ID3D12Device* device = nullptr;
+    ASSERT_EQ(resource->GetDevice(IID_PPV_ARGS(&device)), S_OK);
+    EXPECT_EQ(device->GetDeviceRemovedReason(), S_OK);
+    ID3D12InfoQueue* info = nullptr;
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&info))))
+    {
+        for (UINT64 i = 0; i < info->GetNumStoredMessagesAllowedByRetrievalFilter(); ++i)
+        {
+            SIZE_T Size = 0;
+            info->GetMessage(i, nullptr, &Size);
+            std::vector<uint8_t> bytes(Size);
+            D3D12_MESSAGE*       message = (D3D12_MESSAGE*)bytes.data();
+            info->GetMessage(i, message, &Size);
+            EXPECT_GT(message->Severity, D3D12_MESSAGE_SEVERITY_ERROR) << message->pDescription;
+        }
+        info->Release();
+    }
+    device->Release();
+}
+
 TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqueHits)
 {
     hz::RenderContext context({ .pAppName = "RayTracingReflectionAlphaTest", .enableGpuValidation = true });
@@ -1577,24 +1622,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     EXPECT_GT(reflected[0], 0.0f);
     EXPECT_FLOAT_EQ(reflected[2], 0.0f);
 
-    ID3D12Device* device = nullptr;
-    ASSERT_EQ(output.Get()->dx.pResource->GetDevice(IID_PPV_ARGS(&device)), S_OK);
-    EXPECT_EQ(device->GetDeviceRemovedReason(), S_OK);
-    ID3D12InfoQueue* info = nullptr;
-    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&info))))
-    {
-        for (UINT64 i = 0; i < info->GetNumStoredMessagesAllowedByRetrievalFilter(); ++i)
-        {
-            SIZE_T Size = 0;
-            info->GetMessage(i, nullptr, &Size);
-            std::vector<uint8_t> bytes(Size);
-            D3D12_MESSAGE*       message = (D3D12_MESSAGE*)bytes.data();
-            info->GetMessage(i, message, &Size);
-            EXPECT_GT(message->Severity, D3D12_MESSAGE_SEVERITY_ERROR) << message->pDescription;
-        }
-        info->Release();
-    }
-    device->Release();
+    CheckRendererDevice(output.Get()->dx.pResource);
 }
 
 TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOccluders)
@@ -1990,7 +2018,18 @@ TEST_F(SceneAssetLoaderTest, CookbookPpllSortsDepthRejectsOccludedFragmentsAndBo
         constants[16] = surfaceLighting.GetSrvIndex();
         if (scenario == 4)
         {
-            clusters.BuildLightTileMasks(commands, clusterCamera, masks, glassBuffer, glassIds, glassFrame.LocalLightCount);
+            hz::FrameGraph graph(&context);
+            ASSERT_TRUE(graph.Begin(clusterCamera.Width, clusterCamera.Height));
+            ClusteredLighting::Outputs maskOutput;
+            clusters.AddPass(graph,
+                             { .Camera = clusterCamera,
+                               .TileLightBitMasks = masks,
+                               .Lights = glassBuffer,
+                               .ActiveLights = glassIds,
+                               .ActiveLocalLightCount = glassFrame.LocalLightCount },
+                             maskOutput);
+            EXPECT_EQ(maskOutput.TileLightBitMasks.Index, graph.Import(masks, true).Index);
+            ASSERT_TRUE(graph.Execute(commands));
         }
         commands.SetPipeline(Clear);
         commands.SetRootConstant(constants);
@@ -2314,7 +2353,18 @@ TEST_F(SceneAssetLoaderTest, CookbookPostExposureToneMapsAndBloomChainValues)
 
 
     // Normal incidence, white dielectric, specular 8/16. Test the smooth limit and a rough lobe as well as the HDR peak.
-    clusters.BuildLightTileMasks(commands, clusterCamera, masks, lightList, activeLightList, localCount);
+    hz::FrameGraph graph(&context);
+    ASSERT_TRUE(graph.Begin(clusterCamera.Width, clusterCamera.Height));
+    ClusteredLighting::Outputs maskOutput;
+    clusters.AddPass(graph,
+                     { .Camera = clusterCamera,
+                       .TileLightBitMasks = masks,
+                       .Lights = lightList,
+                       .ActiveLights = activeLightList,
+                       .ActiveLocalLightCount = localCount },
+                     maskOutput);
+    EXPECT_EQ(maskOutput.TileLightBitMasks.Index, graph.Import(masks, true).Index);
+    ASSERT_TRUE(graph.Execute(commands));
     constexpr uint32_t roughnessCodes[] = { 0, 51, 255, 255, 0 };
     constexpr uint32_t lightingOffsets[] = { 182, 15, 183, 184, 186 };
     uint32_t           peakConstants[15];
@@ -2895,6 +2945,62 @@ TEST_F(SceneAssetLoaderTest, RendererTemporalResolveGTAOAndDenoiseRespectSceneDe
     EXPECT_FLOAT_EQ(values[7], 0.0f);
     EXPECT_FLOAT_EQ(values[8], 0.0f); // A black neighborhood clips even a sub-epsilon positive history.
     EXPECT_FLOAT_EQ(values[11] * values[11], 262144.0f);
+
+    // Feed the typed outputs to a separate graph node. Compare AO to the direct dispatch and TAA to a first-frame resolve.
+    const float expectedBack = values[4], expectedFront = values[5];
+    SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
+    GTAO           aoPass(context);
+    TemporalAA     taaPass(context);
+    hz::FrameGraph graph(&context);
+    ASSERT_TRUE(graph.Begin(color.GetWidth(), color.GetHeight()));
+    const hz::BufferSrv         inputFrame = { &frameBuffer, frameBuffer.GetSrvIndex() };
+    const hz::FrameGraphTexture sceneDepth = graph.Import(depth);
+    GTAO::Outputs               occlusion;
+    TemporalAA::Outputs         antialiased;
+    hz::CVar*                   radius = hz::GetCVar("r.GTAO.Radius");
+    ASSERT_NE(radius, nullptr);
+    const float savedRadius = radius->GetFloat();
+    ASSERT_TRUE(radius->Set(2.0f));
+    aoPass.AddPass(graph, { .Frame = inputFrame, .Depth = sceneDepth, .Normal = graph.Import(normals) }, occlusion);
+    EXPECT_TRUE(radius->Set(savedRadius));
+    taaPass.AddPass(
+        graph,
+        { .Frame = inputFrame, .Sampler = sampler, .Color = graph.Import(color), .Depth = sceneDepth, .Motion = graph.Import(motion) },
+        antialiased);
+    ASSERT_TRUE(occlusion.Occlusion.IsValid() && antialiased.Color.IsValid());
+    EXPECT_FALSE(graph.HasHistory(antialiased.Color));
+
+    struct ProbeBindings
+    {
+        uint32_t Color, Occlusion, Output, Filtered;
+    };
+    hz::FrameGraphPass         probe = graph.AddPass("Read typed outputs");
+    const hz::FrameGraphBuffer resultBuffer = graph.Import(output, true);
+    probe.Read(antialiased.Color);
+    probe.Read(occlusion.Occlusion);
+    probe.Write(resultBuffer);
+    const hz::FrameGraphTexture filtered = probe.Read(&history);
+    probe.Execute(
+        [&read, antialiased, occlusion, resultBuffer, filtered](hz::CommandList& cmd, const hz::PassResources& resources)
+        {
+            const ProbeBindings bindings = { .Color = resources.GetSrv(antialiased.Color),
+                                             .Occlusion = resources.GetSrv(occlusion.Occlusion),
+                                             .Output = resources.GetUav(resultBuffer),
+                                             .Filtered = resources.GetSrv(filtered) };
+            cmd.SetPipeline(read);
+            cmd.SetRootConstants(bindings);
+            cmd.Dispatch(1);
+        });
+    hz::CommandList& graphCommands = context.AcquireCommandList();
+    ASSERT_TRUE(graph.Execute(graphCommands));
+    graphCommands.CopyBuffer(readback, 0, output, 0, 48);
+    context.Wait(context.Submit(graphCommands));
+    const float* result = static_cast<const float*>(readback.Get()->pCpuMappedAddress);
+    EXPECT_FLOAT_EQ(result[0], 0.375f);
+    EXPECT_FLOAT_EQ(result[3], 1.0f);
+    EXPECT_FLOAT_EQ(result[4], expectedBack);
+    EXPECT_FLOAT_EQ(result[5], expectedFront);
+    EXPECT_FLOAT_EQ(result[11] * result[11], 262144.0f);
 }
 
 extern void initWindowClass();
@@ -2921,7 +3027,8 @@ TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
                                     .Height = 480,
                                     .imageCount = 2,
                                     .colorFormat = hz::Format::B8G8R8A8_SRGB,
-                                    .colorSpace = COLOR_SPACE_SDR_SRGB });
+                                    .colorSpace = COLOR_SPACE_SDR_SRGB,
+                                    .enableGpuValidation = true });
         hz::AssetCatalog  catalog;
         hz::AssetManager  assets(catalog, &context);
         hz::TypeRegistry  types;
@@ -3018,6 +3125,33 @@ TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
         const hz::RenderView cut = { .Camera = view.Camera, .Target = &thumbnail };
         EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60, probeView));
         expectView(256, 192, 1.0f);
+
+        hz::CVar* effects[] = { hz::GetCVar("r.TAA"),
+                                hz::GetCVar("r.GTAO"),
+                                hz::GetCVar("r.Bloom"),
+                                hz::GetCVar("r.Transparency"),
+                                hz::GetCVar("r.ClusteredLighting"),
+                                hz::GetCVar("r.FrameGraph.Aliasing"),
+                                hz::GetCVar("r.FrameGraph.AsyncCompute") };
+        bool      saved[TF_ARRAY_COUNT(effects)];
+        for (uint32_t i = 0; i < TF_ARRAY_COUNT(effects); ++i)
+        {
+            ASSERT_NE(effects[i], nullptr);
+            saved[i] = effects[i]->GetBool();
+        }
+        for (bool enabled : { true, false, true })
+        {
+            for (hz::CVar* effect : effects)
+            {
+                EXPECT_TRUE(effect->Set(enabled));
+            }
+            EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60, probeView));
+            expectView(256, 192, 0.18f * 1024.0f);
+        }
+        for (uint32_t i = 0; i < TF_ARRAY_COUNT(effects); ++i)
+        {
+            EXPECT_TRUE(effects[i]->Set(saved[i]));
+        }
         if (context.SupportsRayTracing())
         {
             hz::CVar* hybrid = hz::GetCVar("r.RayTracing.HybridReflections");
@@ -3027,9 +3161,58 @@ TEST_F(SceneAssetLoaderTest, PresentsFixedSizeSceneViewAcrossWindowResize)
             // Store the packed scene color, then consume its history with the next frame's exposure.
             EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
             EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
+            EXPECT_TRUE(hybrid->Set(false));
+            hz::CVar* reflections = hz::GetCVar("r.RayTracing.Reflections");
+            hz::CVar* ao = hz::GetCVar("r.RayTracing.AO");
+            ASSERT_NE(reflections, nullptr);
+            ASSERT_NE(ao, nullptr);
+            const bool oldReflections = reflections->GetBool(), oldAO = ao->GetBool();
+            EXPECT_TRUE(reflections->Set(true));
+            EXPECT_TRUE(ao->Set(true));
+            EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
+            EXPECT_TRUE(reflections->Set(false));
+            EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
+            hz::CVar* shadows = hz::GetCVar("r.RayTracing.Shadows");
+            hz::CVar* dump = hz::GetCVar("r.FrameGraph.Dump");
+            ASSERT_NE(shadows, nullptr);
+            ASSERT_NE(dump, nullptr);
+            const bool oldShadows = shadows->GetBool();
+            const auto renderGraph = [&]()
+            {
+                EXPECT_TRUE(dump->Set(true));
+                const std::filesystem::path cwd = std::filesystem::current_path();
+                std::filesystem::current_path(directory);
+                EXPECT_TRUE(hz::RenderSceneView(*renderer, cut, 1.0f / 60));
+                std::filesystem::current_path(cwd);
+                std::ifstream file(directory / "FrameGraph.html");
+                EXPECT_TRUE(file.is_open());
+                return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            };
+            EXPECT_TRUE(shadows->Set(false));
+            EXPECT_TRUE(ao->Set(false));
+            EXPECT_TRUE(reflections->Set(true));
+            const std::string reflectionOnly = renderGraph();
+            EXPECT_NE(reflectionOnly.find("Renderer.RT.ReflectionHistory"), std::string::npos);
+            EXPECT_EQ(reflectionOnly.find("Renderer.RT.ShadowAO"), std::string::npos);
+            EXPECT_EQ(reflectionOnly.find("Renderer.RT.DenoiseScratch"), std::string::npos);
+
+            EXPECT_TRUE(reflections->Set(false));
+            hz::DirectionalLightComponent sun;
+            sun.Common.Base.CastRaytracedShadow = hz::RayTracedShadow::Enabled;
+            const hz::Entity sunlight = world.CreatePersistentEntity();
+            EXPECT_TRUE(world.SetComponent(sunlight, hz::SceneTypes::directionalLight, &sun));
+            EXPECT_TRUE(world.SetComponent(sunlight, hz::SceneTypes::localMatrix, &pose));
+            scene.Update();
+            const std::string forcedShadows = renderGraph();
+            EXPECT_NE(forcedShadows.find("Renderer.RT.ShadowAO"), std::string::npos);
+            EXPECT_EQ(forcedShadows.find("Renderer.RT.ReflectionHistory"), std::string::npos);
+            EXPECT_TRUE(shadows->Set(oldShadows));
+            EXPECT_TRUE(reflections->Set(oldReflections));
+            EXPECT_TRUE(ao->Set(oldAO));
             EXPECT_TRUE(hybrid->Set(previous));
         }
         context.WaitIdle();
+        CheckRendererDevice(target.Get()->dx.pResource);
         hz::ExitSceneRenderer(renderer);
     }
     ClosePlatformWindow(&window);

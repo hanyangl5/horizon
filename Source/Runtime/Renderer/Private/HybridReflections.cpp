@@ -113,12 +113,14 @@ void HybridReflections::Resize(uint32_t W, uint32_t H)
     NormalHistory = Context.CreateTexture({ .Width = W,
                                             .Height = H,
                                             .Format = hz::Format::R10G10B10A2_UNORM,
+                                            .StartState = RESOURCE_STATE_COPY_DEST,
                                             .Descriptors = DESCRIPTOR_TYPE_TEXTURE,
                                             .Flags = TEXTURE_CREATION_FLAG_FORCE_2D,
                                             .Name = "HSR.NormalHistory" });
     ColorHistory = Context.CreateTexture({ .Width = W,
                                            .Height = H,
                                            .Format = DeferredLighting::ColorFormat,
+                                           .StartState = RESOURCE_STATE_COPY_DEST,
                                            .Descriptors = DESCRIPTOR_TYPE_TEXTURE,
                                            .Flags = TEXTURE_CREATION_FLAG_FORCE_2D,
                                            .Name = "HSR.ColorHistory" });
@@ -229,7 +231,6 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
     Info.ibl_factor = Light.Environment && Light.Irradiance ? View.EnvironmentIntensity : 0;
     const hz::BufferSrv Frame = View.Upload.UploadStructured(&Info, sizeof(Info));
     const uint32_t      Sampler = Clamp.GetIndex();
-    Cmd.BeginGpuTimestamp("Hybrid Reflections");
     if (Reset)
     {
         Cmd.FillBuffer(Atomic, 0, 0, 24);
@@ -327,7 +328,7 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         P.Sample(10, Reset ? nullptr : &ColorHistory);
         P.Sample(11, &Noise);
         P.Sample(12, G.BaseColorMetallic);
-        P.Sample(15, Light.ShadowMap);
+        P.Sample(15, View.ShadowMap);
         P.Bind.Srv[20] = Cmd.Read(Materials);
         P.Bind.Srv[21] = Cmd.Read(Draws);
         P.Bind.Srv[22] = Cmd.Read(Light.LightingFrame);
@@ -413,5 +414,4 @@ void HybridReflections::Execute(hz::CommandList& Cmd, const HybridReflectionView
         Cmd.Draw(3);
         Cmd.EndRendering();
     }
-    Cmd.EndGpuTimestamp();
 }

@@ -13,10 +13,9 @@
 
 namespace hz
 {
-RenderContext::CommandResources::~CommandResources() { arrfree(transientBuffers); }
-
 RenderContext::RenderContext(const ContextDesc& Input)
 {
+    CommandObjects.Owner = this;
     const bool Valid = Input.pAppName && Input.pAppName[0] && strlen(Input.pAppName) < sizeof(appName) &&
                        (!Input.imageCount || Input.imageCount <= MAX_SWAPCHAIN_IMAGES);
     ASSERT(Valid);
@@ -135,6 +134,9 @@ void RenderContext::CollectDeferredResources()
         --resourceCount;
         switch (Resource.Type)
         {
+        case ResourceType::Heap:
+            removeResourceHeap(pRenderer, (ResourceHeap*)Resource.resource);
+            break;
         case ResourceType::Buffer:
             removeResource((Buffer*)Resource.resource);
             break;
@@ -162,7 +164,7 @@ void RenderContext::CollectDeferredResources()
             DestroyAccelerationStructure((AccelerationStructureData*)Resource.resource);
             break;
         case ResourceType::RayTracingPipeline:
-            removeRaytracingPipeline(pRaytracing, (RaytracingPipeline*)Resource.resource);
+            removeRaytracingPipeline(CommandObjects.RayTracing, (RaytracingPipeline*)Resource.resource);
             break;
         }
     }
@@ -203,7 +205,7 @@ bool RenderContext::InitDevice()
               .indirectArgCount = 1,
               .packed = true,
     };
-    addIndirectCommandSignature(pRenderer, &DrawSignatureDesc, &pDrawIndirectSignature);
+    addIndirectCommandSignature(pRenderer, &DrawSignatureDesc, &CommandObjects.Draw);
 
     IndirectArgumentDescriptor DrawIndexedArgument = { .Type = INDIRECT_DRAW_INDEX };
     CommandSignatureDesc       DrawIndexedSignatureDesc = {
@@ -211,7 +213,7 @@ bool RenderContext::InitDevice()
               .indirectArgCount = 1,
               .packed = true,
     };
-    addIndirectCommandSignature(pRenderer, &DrawIndexedSignatureDesc, &pDrawIndexedIndirectSignature);
+    addIndirectCommandSignature(pRenderer, &DrawIndexedSignatureDesc, &CommandObjects.DrawIndexed);
 
     IndirectArgumentDescriptor DispatchArgument = { .Type = INDIRECT_DISPATCH };
     CommandSignatureDesc       DispatchSignatureDesc = {
@@ -219,8 +221,8 @@ bool RenderContext::InitDevice()
               .indirectArgCount = 1,
               .packed = true,
     };
-    addIndirectCommandSignature(pRenderer, &DispatchSignatureDesc, &pDispatchIndirectSignature);
-    ASSERT(pDrawIndirectSignature && pDrawIndexedIndirectSignature && pDispatchIndirectSignature);
+    addIndirectCommandSignature(pRenderer, &DispatchSignatureDesc, &CommandObjects.Dispatch);
+    ASSERT(CommandObjects.Draw && CommandObjects.DrawIndexed && CommandObjects.Dispatch);
 
     gpuProfilerToken = PROFILE_INVALID_TOKEN;
 #if defined(ENABLE_TRACY_MEMORY)
@@ -265,7 +267,7 @@ bool RenderContext::InitDevice()
         addFence(pRenderer, &Resources.pFence);
         addSemaphore(pRenderer, &Resources.pSemaphore);
         ASSERT(Resources.pCmd && Resources.pFence && Resources.pSemaphore);
-        Resources.commands.pContext = this;
+        Resources.commands.Device = &CommandObjects;
         Resources.commands.commandIndex = I;
     }
 
@@ -419,6 +421,7 @@ void RenderContext::DestroyDevice(bool WaitForGpu)
     }
     if (pRenderer)
     {
+        DestroyAsync();
         if (pPipelineCache)
         {
             removePipelineCache(pRenderer, pPipelineCache);
@@ -426,11 +429,7 @@ void RenderContext::DestroyDevice(bool WaitForGpu)
         }
         for (CommandResources& Resources : commandResources)
         {
-            for (uint32_t I = 0; I < (uint32_t)arrlen(Resources.transientBuffers); ++I)
-            {
-                removeBuffer(pRenderer, Resources.transientBuffers[I]);
-            }
-            arrsetlen(Resources.transientBuffers, 0);
+            Resources.commands.ReleaseUploads(pRenderer);
             if (Resources.pSemaphore)
             {
                 removeSemaphore(pRenderer, Resources.pSemaphore);
@@ -459,26 +458,26 @@ void RenderContext::DestroyDevice(bool WaitForGpu)
             removeSemaphore(pRenderer, pImageAcquiredSemaphore);
             pImageAcquiredSemaphore = nullptr;
         }
-        if (pDrawIndirectSignature)
+        if (CommandObjects.Draw)
         {
-            removeIndirectCommandSignature(pRenderer, pDrawIndirectSignature);
-            pDrawIndirectSignature = nullptr;
+            removeIndirectCommandSignature(pRenderer, CommandObjects.Draw);
+            CommandObjects.Draw = nullptr;
         }
-        if (pDrawIndexedIndirectSignature)
+        if (CommandObjects.DrawIndexed)
         {
-            removeIndirectCommandSignature(pRenderer, pDrawIndexedIndirectSignature);
-            pDrawIndexedIndirectSignature = nullptr;
+            removeIndirectCommandSignature(pRenderer, CommandObjects.DrawIndexed);
+            CommandObjects.DrawIndexed = nullptr;
         }
-        if (pDispatchIndirectSignature)
+        if (CommandObjects.Dispatch)
         {
-            removeIndirectCommandSignature(pRenderer, pDispatchIndirectSignature);
-            pDispatchIndirectSignature = nullptr;
+            removeIndirectCommandSignature(pRenderer, CommandObjects.Dispatch);
+            CommandObjects.Dispatch = nullptr;
         }
     }
-    if (pRaytracing)
+    if (CommandObjects.RayTracing)
     {
-        removeRaytracing(pRenderer, pRaytracing);
-        pRaytracing = nullptr;
+        removeRaytracing(pRenderer, CommandObjects.RayTracing);
+        CommandObjects.RayTracing = nullptr;
     }
     if (pGraphicsQueue)
     {
@@ -568,11 +567,7 @@ CommandList& RenderContext::AcquireCommandList()
             {
                 Resources.submitId = 0;
                 // Reclaim completed submissions even when a different command resources is selected.
-                for (uint32_t I = 0; I < (uint32_t)arrlen(Resources.transientBuffers); ++I)
-                {
-                    removeBuffer(pRenderer, Resources.transientBuffers[I]);
-                }
-                arrsetlen(Resources.transientBuffers, 0);
+                Resources.commands.ReleaseUploads(pRenderer);
             }
         }
         if (!Resources.submitId && !Available)
@@ -588,11 +583,7 @@ CommandList& RenderContext::AcquireCommandList()
         Available->submitId = 0;
     }
 
-    for (uint32_t I = 0; I < (uint32_t)arrlen(Available->transientBuffers); ++I)
-    {
-        removeBuffer(pRenderer, Available->transientBuffers[I]);
-    }
-    arrsetlen(Available->transientBuffers, 0);
+    Available->commands.ReleaseUploads(pRenderer);
     CollectDeferredResources();
     resetCmdPool(pRenderer, Available->pCmdPool);
     beginCmd(Available->pCmd);
@@ -607,21 +598,15 @@ SubmitHandle RenderContext::Submit(CommandList& Commands, const GPUTexture* Pres
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("RenderContext::Submit");
     ASSERT(Commands.commandIndex < maxCommandLists);
     CommandResources& Resources = commandResources[Commands.commandIndex];
-    ASSERT(&Commands == &Resources.commands && Commands.pCmd == Resources.pCmd && !Resources.submitId);
-    Commands.FlushBarriers();
+    ASSERT(&Commands == &Resources.commands && Commands.pCmd && !Resources.submitId);
     if (Present)
     {
         ASSERT(imageAcquired && Present == &backbuffers[swapchainImageIndex]);
-        RenderTargetBarrier PresentBarrier = {
-            .pRenderTarget = Present->pRenderTarget,
-            .currentState = Present->state,
-            .newState = RESOURCE_STATE_PRESENT,
-        };
-        Commands.Barrier(0, nullptr, 0, nullptr, 1, &PresentBarrier);
-        Present->state = RESOURCE_STATE_PRESENT;
+        Commands.Transition(*Present, RESOURCE_STATE_PRESENT);
     }
+    Commands.FlushBarriers();
     Commands.EndGpuFrameProfile();
-    endCmd(Resources.pCmd);
+    endCmd(Commands.pCmd);
 
     Semaphore*      WaitSemaphores[] = { pImageAcquiredSemaphore };
     QueueSubmitDesc SubmitDesc = {
@@ -633,6 +618,10 @@ SubmitHandle RenderContext::Submit(CommandList& Commands, const GPUTexture* Pres
         .waitSemaphoreCount = imageAcquireWaitPending ? 1u : 0u,
         .signalSemaphoreCount = Present ? 1u : 0u,
     };
+    if (Commands.pCmd != Resources.pCmd)
+    {
+        SubmitAsync(Resources, SubmitDesc);
+    }
     queueSubmit(pGraphicsQueue, &SubmitDesc);
     imageAcquireWaitPending = false;
 

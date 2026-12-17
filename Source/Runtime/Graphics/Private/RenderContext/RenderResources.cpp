@@ -123,6 +123,24 @@ GPUBuffer::GPUBuffer(RenderContext* Context, Buffer* BufferValue, uint64_t Buffe
     ++pContext->resourceCount;
 }
 
+ResourceState GPUBuffer::ShaderReadState() const
+{
+    ResourceState State = RESOURCE_STATE_SHADER_RESOURCE;
+    if (Descriptors & (DESCRIPTOR_TYPE_VERTEX_BUFFER | DESCRIPTOR_TYPE_UNIFORM_BUFFER))
+    {
+        State |= RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+    }
+    if (Descriptors & DESCRIPTOR_TYPE_INDEX_BUFFER)
+    {
+        State |= RESOURCE_STATE_INDEX_BUFFER;
+    }
+    if (Descriptors & DESCRIPTOR_TYPE_INDIRECT_BUFFER)
+    {
+        State |= RESOURCE_STATE_INDIRECT_ARGUMENT;
+    }
+    return State;
+}
+
 GPUBuffer::~GPUBuffer() { Destroy(); }
 
 GPUBuffer::GPUBuffer(GPUBuffer&& Other) noexcept:
@@ -346,31 +364,57 @@ void GPUPipeline::Destroy()
     }
 }
 
-GPUBuffer RenderContext::CreateBuffer(const BufferDesc& Input)
+ResourceSizeAlign RenderContext::GetAllocationInfo(const BufferDesc& Input) const
+{
+    const ::BufferDesc Desc = NativeBufferDesc(Input);
+    ResourceSizeAlign  Info = {};
+    getBufferSizeAlign(pRenderer, &Desc, &Info);
+    return Info;
+}
+
+ResourceSizeAlign RenderContext::GetAllocationInfo(const TextureDesc& Input) const
+{
+    ASSERT(!Input.GetRenderTarget);
+    const ::TextureDesc Desc = NativeTextureDesc(Input);
+    ResourceSizeAlign   Info = {};
+    getTextureSizeAlign(pRenderer, &Desc, &Info);
+    return Info;
+}
+
+ResourceHeap* RenderContext::CreateHeap(const ResourceHeapDesc& Desc)
+{
+    ResourceHeap* Heap = nullptr;
+    addResourceHeap(pRenderer, &Desc, &Heap);
+    ++resourceCount;
+    return Heap;
+}
+
+void RenderContext::DeferRelease(ResourceHeap* Heap) { DeferResource(ResourceType::Heap, Heap); }
+
+GPUBuffer RenderContext::CreateBuffer(const BufferDesc& Input, ResourcePlacement* Placement)
 {
     ASSERT(ready && Input.Size && Input.initialDataSize <= Input.Size && ((Input.pInitialData != nullptr) == (Input.initialDataSize != 0)));
 
-    ::BufferDesc Desc = {};
-    Desc.Size = Input.Size;
-    Desc.ElementCount = Input.ElementCount;
-    Desc.StructStride = Input.StructStride;
-    Desc.Name = Input.Name;
-    Desc.QueueType = QUEUE_TYPE_GRAPHICS;
-    Desc.MemoryUsage = Input.usage;
-    Desc.StartState = Input.StartState;
-    Desc.Descriptors = Input.Descriptors;
-    Desc.Flags = Input.Flags;
-
-    Buffer*        BufferValue = nullptr;
-    SyncToken      Token = 0;
-    BufferLoadDesc Load = { .ppBuffer = &BufferValue, .Data = Input.pInitialData, .desc = Desc };
-    addResource(&Load, &Token);
+    ::BufferDesc Desc = NativeBufferDesc(Input);
+    Buffer*      BufferValue = nullptr;
+    if (Placement)
+    {
+        ASSERT(!Input.pInitialData);
+        Desc.Placement = Placement;
+        addBuffer(pRenderer, &Desc, &BufferValue);
+    }
+    else
+    {
+        SyncToken      Token = 0;
+        BufferLoadDesc Load = { .ppBuffer = &BufferValue, .Data = Input.pInitialData, .desc = Desc };
+        addResource(&Load, &Token);
+        waitForToken(&Token);
+    }
     ASSERT(BufferValue);
-    waitForToken(&Token);
     return GPUBuffer(this, BufferValue, Input.Size, Input.usage, Input.Descriptors, Input.StartState);
 }
 
-GPUTexture RenderContext::CreateTexture(const TextureDesc& Input)
+GPUTexture RenderContext::CreateTexture(const TextureDesc& Input, ResourcePlacement* Placement)
 {
     ASSERT(ready && Input.Width && Input.Height && Input.Depth && Input.ArraySize && Input.MipLevels);
 
@@ -379,6 +423,7 @@ GPUTexture RenderContext::CreateTexture(const TextureDesc& Input)
 
     if (Input.GetRenderTarget)
     {
+        ASSERT(!Placement);
         const RenderTargetDesc Desc = {
             .Flags = Input.Flags,
             .Width = Input.Width,
@@ -398,23 +443,20 @@ GPUTexture RenderContext::CreateTexture(const TextureDesc& Input)
     }
     else
     {
-        ::TextureDesc Desc = {};
-        Desc.Width = Input.Width;
-        Desc.Height = Input.Height;
-        Desc.Depth = Input.Depth;
-        Desc.ArraySize = Input.ArraySize;
-        Desc.MipLevels = Input.MipLevels;
-        Desc.SampleCount = Input.SampleCount;
-        Desc.Format = Input.Format;
-        Desc.StartState = Input.StartState;
-        Desc.Descriptors = Input.Descriptors;
-        Desc.Flags = Input.Flags;
-        Desc.Name = Input.Name;
-        SyncToken       Token = 0;
-        TextureLoadDesc Load = { .ppTexture = &TextureValue, .pDesc = &Desc };
-        addResource(&Load, &Token);
+        ::TextureDesc Desc = NativeTextureDesc(Input);
+        if (Placement)
+        {
+            Desc.Placement = Placement;
+            addTexture(pRenderer, &Desc, &TextureValue);
+        }
+        else
+        {
+            SyncToken       Token = 0;
+            TextureLoadDesc Load = { .ppTexture = &TextureValue, .pDesc = &Desc };
+            addResource(&Load, &Token);
+            waitForToken(&Token);
+        }
         ASSERT(TextureValue);
-        waitForToken(&Token);
     }
     return GPUTexture(this, TextureValue, GetRenderTarget, Input.StartState);
 }

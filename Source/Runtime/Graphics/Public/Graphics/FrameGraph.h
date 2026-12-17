@@ -1,143 +1,158 @@
 /* Copyright (c) 2026 Horizon */
 #pragma once
-
-#include "Graphics/RenderContext.h"
+#include "Graphics/CommandList.h"
+#include <new>
 
 namespace hz
 {
-// A frame graph is a list of passes registered once at initialization. Each pass declares the textures and buffers it
-// reads and writes; compiling the graph culls passes whose results nothing needs, resolves viewport-relative sizes,
-// and lets transient textures with disjoint lifetimes share one GPU texture. CommandList records resource transitions
-// when a pass binds a resource and emits the barriers before the GPU command.
-struct FrameGraph;
+struct FrameGraphOptions
+{
+    bool Aliasing = false;
+    bool AsyncCompute = false;
+};
 
+struct FrameGraphData;
+struct FrameGraphPassEntry;
+
+// Handles belong to one view and expire at its next Begin().
 struct FrameGraphTexture
 {
-    uint16_t Index = UINT16_MAX;
-    bool     IsValid() const { return Index != UINT16_MAX; }
+    uint32_t Index = UINT32_MAX;
+    bool     IsValid() const { return Index != UINT32_MAX; }
 };
 struct FrameGraphBuffer
 {
-    uint16_t Index = UINT16_MAX;
-    bool     IsValid() const { return Index != UINT16_MAX; }
-};
-struct FrameGraphPass
-{
-    uint16_t Index = UINT16_MAX;
-    bool     IsValid() const { return Index != UINT16_MAX; }
+    uint32_t Index = UINT32_MAX;
+    bool     IsValid() const { return Index != UINT32_MAX; }
 };
 
-enum FrameGraphAccess : uint8_t
+enum class GraphTextureUsage : uint8_t
 {
-    // Needs a live pass that wrote the resource earlier this frame, or an imported resource.
-    FrameGraphAccessRead,
-    // Resolves to null when no live pass wrote the resource this frame.
-    FrameGraphAccessReadOptional,
-    // The copy of a history texture written last frame; never keeps a writer alive.
-    FrameGraphAccessReadHistory,
-    // Contents are undefined on entry; the pass must clear or overwrite them.
-    FrameGraphAccessWrite,
-    // Reads and writes, so the passes that wrote the resource earlier stay alive.
-    FrameGraphAccessModify,
-};
-
-struct FrameGraphTextureUse
-{
-    FrameGraphTexture Texture;
-    FrameGraphAccess  Access = FrameGraphAccessRead;
-};
-struct FrameGraphBufferUse
-{
-    FrameGraphBuffer Buffer;
-    FrameGraphAccess Access = FrameGraphAccessRead;
-};
-
-struct FrameGraphTextureGroup
-{
-    FrameGraphAccess        Access = FrameGraphAccessRead;
-    Span<FrameGraphTexture> Textures = {};
+    Storage,
+    Color,
+    Depth
 };
 
 struct FrameGraphTextureDesc
 {
-    // Width and Height 0 make the texture follow the viewport, shifted right by SizeShift and clamped to 1.
-    TextureDesc Texture = {};
-    uint32_t    SizeShift = 0;
-    // Keeps two copies that survive across frames: the pass writes one and reads last frame's through ReadHistory.
-    bool        History = false;
+    const char*       Name = nullptr;
+    hz::Format        Format = hz::Format::UNDEFINED;
+    GraphTextureUsage Usage = GraphTextureUsage::Storage;
+    // Zero dimensions follow the viewport. A shift of one gives half resolution.
+    uint32_t          Width = 0, Height = 0, SizeShift = 0;
 };
+
 struct FrameGraphBufferDesc
 {
-    // Nonzero BytesPerTile sizes the buffer to the viewport, including partial edge tiles.
     BufferDesc Buffer = {};
     uint32_t   BytesPerPixel = 0;
     uint32_t   BytesPerTile = 0;
     uint32_t   TileSize = 1;
-
     BufferDesc Resolve(uint32_t Width, uint32_t Height) const;
 };
-struct FrameGraphImportDesc
+
+struct DispatchGroups
 {
-    const char* Name = nullptr;
-    // Marks a frame result, such as the backbuffer; passes that contribute to it are never culled.
-    bool        Output = false;
+    uint32_t X = 1, Y = 1, Z = 1;
 };
 
-struct FrameGraphContext
+// A non-owning view of one compiled pass. Only valid during its Execute callback.
+class PassResources
 {
-    CommandList&   Commands;
-    FrameGraph&    Graph;
-    FrameGraphPass Pass;
-    void*          FrameData = nullptr;
-    uint32_t       Width = 0;
-    uint32_t       Height = 0;
-};
-typedef void (*FrameGraphExecuteFn)(const FrameGraphContext& Context, void* UserData);
+public:
+    const GPUTexture* GetTexture(FrameGraphTexture Texture) const;
+    const GPUBuffer*  GetBuffer(FrameGraphBuffer Buffer) const;
+    uint32_t          GetSrv(FrameGraphTexture Texture) const;
+    uint32_t          GetSrv(FrameGraphBuffer Buffer) const;
+    uint32_t          GetUav(FrameGraphTexture Texture) const;
+    uint32_t          GetUav(FrameGraphBuffer Buffer) const;
 
-struct FrameGraphPassDesc
-{
-    const char*                Name = nullptr;
-    FrameGraphExecuteFn        Execute = nullptr;
-    void*                      UserData = nullptr;
-    // Copied when the pass is added.
-    Span<FrameGraphTextureUse> Textures = {};
-    Span<FrameGraphBufferUse>  Buffers = {};
-    // Runs even when nothing reads its declared outputs, for example a pass that only writes CPU-visible statistics.
-    bool                       SideEffects = false;
-    bool                       Enabled = true;
+private:
+    friend struct FrameGraphPassEntry;
+    explicit PassResources(const FrameGraphPassEntry& Pass): Pass(Pass) {}
+    const FrameGraphPassEntry& Pass;
 };
 
-// Context may be null to compile graphs without creating GPU objects, which the tests use.
-FrameGraph* InitFrameGraph(RenderContext* Context);
-void        ExitFrameGraph(FrameGraph* Graph);
+struct FrameGraphPass
+{
+    bool IsValid() const { return Entry != nullptr; }
+    bool IsLive() const;
+    // Only for ordering constraints that cannot be expressed by a resource access.
+    void After(FrameGraphPass Producer);
+    void SideEffect();
 
-FrameGraphTexture AddFrameGraphTexture(FrameGraph* Graph, const FrameGraphTextureDesc& Desc);
-FrameGraphBuffer  AddFrameGraphBuffer(FrameGraph* Graph, const FrameGraphBufferDesc& Desc);
-FrameGraphTexture ImportFrameGraphTexture(FrameGraph* Graph, const FrameGraphImportDesc& Desc);
-FrameGraphBuffer  ImportFrameGraphBuffer(FrameGraph* Graph, const FrameGraphImportDesc& Desc);
-FrameGraphPass    AddFrameGraphPass(FrameGraph* Graph, const FrameGraphPassDesc& Desc, Span<FrameGraphTextureGroup> Groups = {});
+    // UNDEFINED delegates transitions within this pass to its command list.
+    void              Read(FrameGraphTexture Texture, ResourceState State = RESOURCE_STATE_SHADER_RESOURCE);
+    void              Read(FrameGraphBuffer Buffer, ResourceState State = RESOURCE_STATE_SHADER_RESOURCE);
+    void              Write(FrameGraphTexture Texture, ResourceState State = RESOURCE_STATE_UNORDERED_ACCESS);
+    void              Write(FrameGraphBuffer Buffer, ResourceState State = RESOURCE_STATE_UNORDERED_ACCESS);
+    void              Modify(FrameGraphTexture Texture, ResourceState State = RESOURCE_STATE_UNORDERED_ACCESS);
+    void              Modify(FrameGraphBuffer Buffer, ResourceState State = RESOURCE_STATE_UNORDERED_ACCESS);
+    // Import an external shader input and declare a read in one step.
+    FrameGraphTexture Read(const GPUTexture* Texture);
+    FrameGraphBuffer  Read(const GPUBuffer* Buffer);
 
-// Graph-owned storage allocated by ResizeFrameGraph, for preparing bindless indices before recording.
-const GPUBuffer& GetAllocatedFrameGraphBuffer(const FrameGraph& Graph, FrameGraphBuffer Buffer);
+    // The callback may run on a worker. Declare every access and use compute-compatible commands only.
+    void AsyncCompute();
 
-// Imported resources may change every frame, for example the swap chain image.
-void SetFrameGraphTextureImport(FrameGraph* Graph, FrameGraphTexture Texture, const GPUTexture* pTexture);
-void SetFrameGraphBufferImport(FrameGraph* Graph, FrameGraphBuffer Buffer, const GPUBuffer* pBuffer);
-void SetFrameGraphPassEnabled(FrameGraph* Graph, FrameGraphPass Pass, bool Enabled);
-void InvalidateFrameGraphHistory(FrameGraph* Graph, FrameGraphTexture Texture);
-bool IsFrameGraphHistoryValid(const FrameGraph& Graph, FrameGraphTexture Texture);
+    // Captures are copied into reusable graph storage. References must survive until Execute returns.
+    template<typename Fn>
+    void Execute(const Fn& Record)
+    {
+        static_assert(__is_trivially_destructible(Fn) && alignof(Fn) <= 16 && sizeof(Fn) <= MaxBlockSize);
+        ::new (AllocateCallback(sizeof(Fn),
+                                [](CommandList& Cmd, const PassResources& Resources, const void* Capture)
+                                {
+                                    const Fn& Callback = *static_cast<const Fn*>(Capture);
+                                    if constexpr (requires { Callback(Cmd, Resources); })
+                                    {
+                                        Callback(Cmd, Resources);
+                                    }
+                                    else
+                                    {
+                                        Callback(Cmd);
+                                    }
+                                })) Fn(Record);
+    }
 
-// Recreates viewport-sized resources and invalidates history. Replaced GPU objects are released once the GPU is done.
-bool ResizeFrameGraph(FrameGraph* Graph, uint32_t Width, uint32_t Height);
-// Runs automatically before execution after a pass was added, enabled or disabled, or the graph was resized.
-bool CompileFrameGraph(FrameGraph* Graph);
-bool IsFrameGraphPassLive(const FrameGraph* Graph, FrameGraphPass Pass);
-// Records the live passes in order. Does not allocate once compiled.
-void ExecuteFrameGraph(FrameGraph* Graph, CommandList& Commands, void* FrameData = nullptr);
+private:
+    friend struct FrameGraph;
+    friend struct FrameGraphData;
+    static constexpr uint32_t MaxBlockSize = 16384;
+    FrameGraphPassEntry*      Entry = nullptr;
+    void*                     AllocateCallback(uint32_t Size, void (*Record)(CommandList&, const PassResources&, const void*));
+};
 
-// Inside a pass, these return the resources the pass declared; an optional read with no live writer returns null.
-const GPUTexture* GetFrameGraphTexture(const FrameGraphContext& Context, FrameGraphTexture Texture);
-const GPUTexture* GetFrameGraphHistory(const FrameGraphContext& Context, FrameGraphTexture Texture);
-bool              IsFrameGraphHistoryValid(const FrameGraphContext& Context, FrameGraphTexture Texture);
-const GPUBuffer*  GetFrameGraphBuffer(const FrameGraphContext& Context, FrameGraphBuffer Buffer);
+// One graph per view. Build in submission order every frame. GPU pools and named history survive Begin.
+struct FrameGraph
+{
+    explicit FrameGraph(RenderContext* Context);
+    ~FrameGraph();
+    FrameGraph(const FrameGraph&) = delete;
+    FrameGraph& operator=(const FrameGraph&) = delete;
+
+    bool              Begin(uint32_t Width, uint32_t Height, bool CameraCut = false, FrameGraphOptions Options = {});
+    FrameGraphTexture CreateTexture(const FrameGraphTextureDesc& Desc);
+    FrameGraphBuffer  CreateBuffer(const FrameGraphBufferDesc& Desc);
+    // Imports must survive Execute. Mark presentation and other external results as outputs.
+    FrameGraphTexture Import(const GPUTexture& Texture, bool Output = false);
+    FrameGraphBuffer  Import(const GPUBuffer& Buffer, bool Output = false);
+    // History names are unique per view and must outlive the graph. Skipping a writer invalidates its history.
+    FrameGraphTexture CreateHistory(const FrameGraphTextureDesc& Desc);
+    // GetSrv returns UINT32_MAX for invalid history. GetTexture still exposes its backing for denoisers.
+    FrameGraphTexture Previous(FrameGraphTexture History);
+    bool              HasHistory(FrameGraphTexture History) const;
+
+    uint64_t       GetBufferSize(FrameGraphBuffer Buffer) const;
+    DispatchGroups GetDispatchGroups(FrameGraphTexture Output, uint32_t GroupWidth, uint32_t GroupHeight) const;
+    FrameGraphPass AddPass(const char* Name);
+    bool           Compile();
+    // Writes a self-contained HTML view of the compiled passes, versions and lifetimes.
+    bool           Dump(const char* Path) const;
+    bool           Execute(CommandList& Commands);
+
+private:
+    friend struct FrameGraphTestAccess;
+    FrameGraphData* Data;
+};
 } // namespace hz

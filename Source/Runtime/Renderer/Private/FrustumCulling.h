@@ -1,4 +1,6 @@
 #pragma once
+#include "RenderPass.h"
+#include "GeometryPass.h"
 
 #include "Core/IMath.h"
 #include "Scene/GpuDrawList.h"
@@ -44,22 +46,45 @@ struct BuildDrawConstants
     uint32_t MeshletWorkUav = UINT32_MAX;
 };
 
-class FrustumCulling
+class FrustumCulling final: public RenderPass
 {
 public:
+    struct Inputs
+    {
+        const FrameData&       Camera;
+        const hz::SceneView&   View;
+        const hz::GpuDrawList& Draws;
+        bool                   Culling = true;
+    };
+    struct Outputs
+    {
+        hz::FrameGraphBuffer PrimitiveVisibility;
+        hz::FrameGraphBuffer Counts;
+        hz::FrameGraphBuffer MeshletWork;
+    };
+
     explicit FrustumCulling(hz::RenderContext& Context);
-    void Execute(hz::CommandList& Commands, const FrameData& Camera, const hz::SceneView& View, const hz::GpuDrawList& Draws,
-                 bool Culling = true);
+    void AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out);
 
 private:
     hz::GPUPipeline Pipeline;
 };
 
-class BuildDrawCommands
+class BuildDrawCommands final: public RenderPass
 {
 public:
+    struct Inputs
+    {
+        const hz::SceneView&           View;
+        const hz::GpuDrawList&         Draws;
+        hz::BufferSrv                  Frame;
+        const FrustumCulling::Outputs& Culling;
+        bool                           ConeCulling = false;
+    };
+    using Outputs = IndirectDrawBuffers;
+
     explicit BuildDrawCommands(hz::RenderContext& Context);
-    void Execute(hz::CommandList& Commands, const hz::SceneView& View, const hz::GpuDrawList& Draws, hz::BufferSrv Frame, bool ConeCulling);
+    void AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out);
 
 private:
     hz::GPUPipeline Pipeline;

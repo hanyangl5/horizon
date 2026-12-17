@@ -110,7 +110,7 @@ void RenderContext::ReleaseAccelerationStructure(AccelerationStructureData* Data
 
 void RenderContext::DestroyAccelerationStructure(AccelerationStructureData* DataValue)
 {
-    removeAccelerationStructure(pRaytracing, DataValue->pStructure);
+    removeAccelerationStructure(CommandObjects.RayTracing, DataValue->pStructure);
     for (AccelerationStructureData* Bottom : DataValue->bottoms)
     {
         if (Bottom)
@@ -128,7 +128,7 @@ bool RenderContext::SupportsRayTracing() const
 
 GPUAccelerationStructure RenderContext::CreateAccelerationStructure(const AccelerationStructureDesc& Input)
 {
-    if (!pRaytracing && !initRaytracing(pRenderer, &pRaytracing))
+    if (!CommandObjects.RayTracing && !initRaytracing(pRenderer, &CommandObjects.RayTracing))
     {
         LOGF(Error, "Ray tracing is not supported by the selected device");
         return {};
@@ -190,7 +190,7 @@ GPUAccelerationStructure RenderContext::CreateAccelerationStructure(const Accele
         ASSERT(!Input.instances.Count || Input.instanceCount <= Input.instances.Count);
         Desc.top = { .descCount = DataValue->Capacity, .pInstanceDescs = Instances.GetData() };
     }
-    addAccelerationStructure(pRaytracing, &Desc, &DataValue->pStructure);
+    addAccelerationStructure(CommandObjects.RayTracing, &Desc, &DataValue->pStructure);
     if (!DataValue->pStructure)
     {
         for (AccelerationStructureData* Bottom : DataValue->bottoms)
@@ -212,7 +212,7 @@ void CommandList::BuildAccelerationStructure(GPUAccelerationStructure& Structure
 {
     ASSERT(Structure.IsValid());
     AccelerationStructureData& DataValue = *Structure.Data;
-    ASSERT(DataValue.pContext == pContext);
+    ASSERT(DataValue.pContext == Device->Owner);
     ASSERT(!Update || (DataValue.built && (DataValue.Flags & ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE)));
     RaytracingBuildASDesc Desc = { .pAccelerationStructure = DataValue.pStructure, .issueRWBarrier = true, .Update = Update };
     if (DataValue.Type == ACCELERATION_STRUCTURE_TYPE_BOTTOM)
@@ -237,14 +237,14 @@ void CommandList::BuildAccelerationStructure(GPUAccelerationStructure& Structure
         DataValue.builtCount = DataValue.instances.Size();
     }
     FlushBarriers();
-    cmdBuildAccelerationStructure(pCmd, pContext->pRaytracing, &Desc);
+    cmdBuildAccelerationStructure(pCmd, Device->RayTracing, &Desc);
     DataValue.built = true;
     DataValue.dirty = false;
 }
 
 void CommandList::UpdateAccelerationStructure(GPUAccelerationStructure& Structure)
 {
-    ASSERT(Structure.IsValid() && Structure.Data->pContext == pContext);
+    ASSERT(Structure.IsValid() && Structure.Data->pContext == Device->Owner);
     AccelerationStructureData& DataValue = *Structure.Data;
     ASSERT(DataValue.Type == ACCELERATION_STRUCTURE_TYPE_TOP);
     if (DataValue.dirty)
@@ -317,7 +317,7 @@ GPURayTracingPipeline RenderContext::CreateRayTracingPipeline(const RayTracingPi
 {
     ASSERT(Input.pFileName && Input.pRayGeneration && Input.rootConstantSize && Input.rootConstantSize <= 256 &&
            !(Input.rootConstantSize % 4));
-    if (!pRaytracing && !initRaytracing(pRenderer, &pRaytracing))
+    if (!CommandObjects.RayTracing && !initRaytracing(pRenderer, &CommandObjects.RayTracing))
     {
         return {};
     }
@@ -421,7 +421,7 @@ GPURayTracingPipeline RenderContext::CreateRayTracingPipeline(const RayTracingPi
                                           .maxRecursionDepth = Input.maxRecursionDepth,
                                           .rootConstantSize = Input.rootConstantSize };
     RaytracingPipeline*          PipelineObject = nullptr;
-    addRaytracingPipeline(pRaytracing, &Desc, &PipelineObject);
+    addRaytracingPipeline(CommandObjects.RayTracing, &Desc, &PipelineObject);
     if (!PipelineObject)
     {
         return {};
@@ -432,7 +432,7 @@ GPURayTracingPipeline RenderContext::CreateRayTracingPipeline(const RayTracingPi
 
 void CommandList::SetPipeline(const GPURayTracingPipeline& PipelineObject)
 {
-    ASSERT(PipelineObject.IsValid() && PipelineObject.pContext == pContext);
+    ASSERT(PipelineObject.IsValid() && PipelineObject.pContext == Device->Owner);
     pCurrentRootSignature = getRaytracingPipelineRootSignature(PipelineObject.pPipeline);
     pCurrentDrawIndirectSignature = nullptr;
     cmdBindRaytracingPipeline(pCmd, PipelineObject.pPipeline);

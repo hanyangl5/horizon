@@ -203,13 +203,53 @@ if (!gpuScene.BeginFrame())
     return;
 hz::CommandList& commands = context.AcquireCommandList();
 gpuScene.Upload(commands);
-hz::ExecuteFrameGraph(graph, commands, &inputs);
+graph.Begin(backbuffer.GetWidth(), backbuffer.GetHeight(), cameraCut);
+// 在这里构建本帧的 Pass，最后一个 Pass 写入 graph.Import(backbuffer, true)。
+graph.Execute(commands);
 gpuScene.EndFrame(context.Submit(commands, &backbuffer));
 ```
 
-Renderer 的 Pass 在初始化时注册到 frame graph（[FrameGraph.h](../Source/Runtime/Graphics/Public/Graphics/FrameGraph.h)），每个 Pass 声明读写的纹理和 Buffer。编译时剔除结果无人使用的 Pass，按视口解析相对尺寸，生命周期不重叠的临时纹理共享同一张 GPU 纹理。Barrier 仍由 CommandList 按每条命令声明的依赖处理，frame graph 不跟踪资源状态。
+每个视图持有一个 [FrameGraph](../Source/Runtime/Graphics/Public/Graphics/FrameGraph.h)。每帧 `Begin` 后按执行顺序添加节点，渲染开关可直接用 C++ 的 `if`。Renderer 的渲染功能继承 [RenderPass](../Source/Runtime/Renderer/Private/RenderPass.h)，各自定义 `Inputs` 和 `Outputs`，在 `AddPass(FG, In, Out)` 中添加一个或多个节点。
 
-单份 GPU 数据之所以安全，是因为所有工作在同一个图形队列上按顺序执行：下一帧的拷贝排在上一帧的读取之后，切换 Buffer 状态的 barrier 会等之前的读取完成。CPU 写入的 staging 按提交句柄回收，全部在用时 `GpuScene::BeginFrame` 返回 false。Renderer 在调用前先等待当前帧的上传分区。该次提交完成后，对应的场景 staging 也可复用。
+- `FrameGraph` 负责资源依赖、裁剪、生命周期、跨节点屏障与队列调度。`FG.Execute(Commands)` 会先调用 `Compile`。
+- [CommandList](../Source/Runtime/Graphics/Public/Graphics/CommandList.h) 负责录制命令。所有节点都在 `Pass.Execute` 中显式绑定管线、设置常量并绘制、派发或拷贝。
+- [RenderContext](../Source/Runtime/Graphics/Public/Graphics/RenderContext.h) 负责创建资源和管线，管理命令列表、队列与提交。图外也可以独立获取和提交命令列表。
+
+以下节点读取深度，写入半分辨率纹理。完整示例可参考 [GTAO](../Source/Runtime/Renderer/Private/GTAO.cpp) 和 [GBuffer](../Source/Runtime/Renderer/Private/GBuffer.cpp)。
+
+```cpp
+const hz::FrameGraphTexture AO = FG.CreateTexture({ .Name = "AO", .Format = hz::Format::R8_UNORM, .SizeShift = 1 });
+hz::FrameGraphPass Pass = FG.AddPass("AO");
+Pass.Read(Depth);
+Pass.Write(AO);
+Pass.Execute([this, Depth, AO, Groups = FG.GetDispatchGroups(AO, 16, 16)](hz::CommandList& Cmd, const hz::PassResources& Resources)
+{
+    const AOConstants Params = { .DepthSrv = Resources.GetSrv(Depth), .OutputUav = Resources.GetUav(AO) };
+    Cmd.SetPipeline(Pipeline);
+    Cmd.SetRootConstants(Params);
+    Cmd.Dispatch(Groups.X, Groups.Y);
+});
+```
+
+构图阶段用 `Read`、`Write`、`Modify` 声明依赖。`Write` 完整覆盖内容，`Modify` 保留旧内容并生成新版本。执行阶段通过只读的 `PassResources` 查询本节点的纹理、Buffer 或 SRV/UAV 索引。查询不会追加依赖或提交屏障。调试构建会检查声明与视图类型是否匹配。
+
+间接参数用 `Pass.Read(Args, RESOURCE_STATE_INDIRECT_ARGUMENT)` 声明，回调中调用 `Cmd.DispatchIndirect(*Resources.GetBuffer(Args), 0)`。颜色附件用 `Pass.Write(Color, RESOURCE_STATE_RENDER_TARGET)` 声明，再将 `Resources.GetTexture(Color)` 传给 `Cmd.BeginRendering`。同一节点内需要手动切换状态时，显式声明 `RESOURCE_STATE_UNDEFINED` 并通过 `Cmd.Transition` 管理。
+
+`PassResources` 只在当前回调内有效。句柄和局部参数按值捕获，引用的对象需存活到执行结束。无需查询图资源的回调可只接收 `CommandList&`。
+
+`Cmd.Get()` 会先提交待处理屏障，再返回当前 RHI 命令列表。D3D12 可通过 `Cmd.Get()->dx.pCmdList` 录制原生命令。直接修改的原生状态需要自行恢复，命令列表的关闭和提交由 RenderContext 负责。标记 `AsyncCompute()` 的回调可能在工作线程执行，须完整声明资源访问并只录制计算队列支持的命令。
+
+普通句柄只在本帧有效。跨帧纹理用固定名称调用 `CreateHistory`，用 `Previous` 读取上一帧。切换相机、调整视口大小或上一帧跳过写入时，历史 SRV 为 `UINT32_MAX`。
+
+以下开关默认关闭。
+
+| 控制台命令 | 作用 |
+|---|---|
+| `r.FrameGraph.Dump 1` | 将下一视图的 Pass、依赖、屏障和资源生命周期写入工作目录下的 `FrameGraph.html`，随后复位 |
+| `r.FrameGraph.Aliasing 1` | 生命周期不重叠的临时存储纹理或 GPU 读写 Buffer 可在各自类别内共享显存。颜色附件、深度附件、外部资源和历史资源不参与 |
+| `r.FrameGraph.AsyncCompute 1` | 允许标记过的独立计算与后续图形工作并行录制和执行。每次提交最多安排一段异步工作，当前候选为 Clustered Lighting 的 Tile Mask 构建 |
+
+图形队列在首个依赖点或视图结束前等待异步计算，最终提交的 Fence 覆盖两条队列。下一帧的拷贝排在上一帧的读取之后。CPU 写入的 staging 按提交句柄回收，全部在用时 `GpuScene::BeginFrame` 返回 false。Renderer 在调用前先等待当前帧的上传分区。该次提交完成后，对应的场景 staging 也可复用。
 
 `BeginFrame` 与 `EndFrame` 之间不能再更新 RenderScene 或重置历史，Pass 直接读取 RenderScene 的记录和 GpuScene 的 Buffer。不提交时调用 `CancelFrame`，变化保留到下一帧。这些状态目前都在主线程上按阶段顺序操作，通用多线程调度仍属于后续工作。
 
@@ -295,7 +335,7 @@ RAII 让每个拥有者负责释放自己的资源，也要求调用方按正确
 | [World.h](../Source/Runtime/Scene/Public/Scene/World.h) 与 [SceneComponents.h](../Source/Runtime/Scene/Public/Scene/SceneComponents.h) | 实体、组件、层级及持久身份 |
 | [WorldAssetBindings.h](../Source/Runtime/Scene/Public/Scene/WorldAssetBindings.h) | 从 AssetID 到持有运行时引用 |
 | [RenderScene.h](../Source/Runtime/Scene/Public/Scene/RenderScene.h) | 提取记录、active list 和变更范围 |
-| [GpuScene.h](../Source/Runtime/Scene/Public/Scene/GpuScene.h) 与 [RenderPasses.cpp](../Source/Runtime/Renderer/Private/RenderPasses.cpp) | BeginFrame、Upload、ExecuteFrameGraph、Submit、EndFrame 的完整交接 |
+| [GpuScene.h](../Source/Runtime/Scene/Public/Scene/GpuScene.h) 与 [RenderPasses.cpp](../Source/Runtime/Renderer/Private/RenderPasses.cpp) | BeginFrame、Upload、图构建与执行、Submit、EndFrame 的完整交接 |
 | [WorldArchive.h](../Source/Runtime/Scene/Public/Scene/WorldArchive.h) | 持久化、验证和恢复的边界 |
 
 阅读时可以用三个场景检查自己的理解：移动一把椅子，哪些数据需要更新；删除椅子后旧帧仍在执行，谁继续持有资源；重新打开 World，哪些 ID 保持不变，哪些句柄需要重新取得。能够沿代码回答这些问题，就已经掌握了这套设计的主线。

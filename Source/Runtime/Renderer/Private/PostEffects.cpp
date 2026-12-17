@@ -1,7 +1,6 @@
 #include "Core/ICVar.h"
 #include "PostEffects.h"
 #include "Core/ILog.h"
-#include "Profiler/IProfiler.h"
 
 #include <math.h>
 
@@ -69,50 +68,21 @@ struct PostToneConstants
     float    PeakNits;
 };
 
-static uint32_t BloomLevelSize(uint32_t Size, uint32_t Level)
-{
-    const uint32_t Shifted = Size >> Level;
-    return Shifted ? Shifted : 1;
-}
-
 static hz::CVar GExposure("r.Exposure", 1.0f, 0.0f, "Linear exposure compensation multiplier (2 = +1 EV).");
 static hz::CVar GBloom("r.Bloom", true, "Bloom post effect.");
 static hz::CVar GBloomStrength("r.Bloom.Strength", 0.01f, 0.0f, "Bloom contribution to the final color.");
 static hz::CVar GAdaptationSpeed("r.Exposure.AdaptationSpeed", 9.0f, 0.0f,
                                  "Brightening-scene adaptation in EV/s; darkening uses one third of this speed.");
 
-PostEffects::PostEffects(hz::RenderContext& Context, const hz::FrameResources& Resources): Context(Context), Resources(Resources)
+PostEffects::PostEffects(hz::RenderContext& Context, const hz::FrameResources& Resources):
+    RenderPass(Context, "PostEffects"), Resources(Resources)
 {
-    ExposureScaleBuffer = Context.CreateBuffer({ .Size = sizeof(float),
-                                                 .ElementCount = 1,
-                                                 .StructStride = sizeof(float),
-                                                 .Name = "Renderer.HDR.ExposureScale",
-                                                 .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
-                                                 .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
-                                                 .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
-    ASSERT(ExposureScaleBuffer.IsValid());
     Sampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressW = ADDRESS_MODE_CLAMP_TO_EDGE });
-    LuminanceHistogramPipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
-                        .pFileName = "PostProcess/LuminanceHistogram.slang" },
-        .Name = "Renderer.HDR.LuminanceHistogram",
-    });
-    AdaptationPipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSAdapt" } },
-                        .pFileName = "PostProcess/Luminance.slang" },
-        .Name = "Renderer.HDR.Adaptation",
-    });
-    BloomDownsamplePipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
-                        .pFileName = "PostProcess/BloomDownsample.slang" },
-        .Name = "Renderer.HDR.BloomDownsample",
-    });
-    BloomUpsamplePipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
-                        .pFileName = "PostProcess/BloomUpsample.slang" },
-        .Name = "Renderer.HDR.BloomUpsample",
-    });
+    LuminanceHistogramPipeline = CreateComputePipeline("Renderer.HDR.LuminanceHistogram", "PostProcess/LuminanceHistogram.slang");
+    AdaptationPipeline = CreateComputePipeline("Renderer.HDR.Adaptation", "PostProcess/Luminance.slang", "CSAdapt");
+    BloomDownsamplePipeline = CreateComputePipeline("Renderer.HDR.BloomDownsample", "PostProcess/BloomDownsample.slang");
+    BloomUpsamplePipeline = CreateComputePipeline("Renderer.HDR.BloomUpsample", "PostProcess/BloomUpsample.slang");
     ASSERT(Sampler.IsValid() && LuminanceHistogramPipeline.IsValid() && AdaptationPipeline.IsValid() && BloomDownsamplePipeline.IsValid() &&
            BloomUpsamplePipeline.IsValid());
 }
@@ -141,105 +111,69 @@ void PostEffects::Resize(hz::Format OutputFormat)
     if (!ToneMapPipeline.IsValid() || ColorFormat != OutputFormat)
     {
         ColorFormat = OutputFormat;
-        ToneMapPipeline = Context.CreateGraphicsPipeline({
-            .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
-                                        { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
-                            .pFileName = "PostProcess/ToneMap.slang" },
-            .colorTargets = { { .Format = OutputFormat } },
-            .Name = "Renderer.HDR.ToneMap",
-        });
+        ToneMapPipeline = CreateFullscreenPipeline("Renderer.HDR.ToneMap", "PostProcess/ToneMap.slang", OutputFormat);
     }
     ASSERT(ToneMapPipeline.IsValid());
 }
 
-void PostEffects::Execute(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
-                          float DeltaSeconds, const PostEffectsTargets& Targets, bool WindowEncoding)
+hz::FrameGraphTexture PostEffects::CreateExposure(hz::FrameGraph& FG) const
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("PostEffects::execute");
-    ASSERT(SceneColor.IsValid() && RenderTarget.IsValid() && Targets.Adapted && Targets.PreviousAdapted);
-    Commands.BeginGpuTimestamp("HDR");
-
-    const LuminanceHistogramConstants HistogramConstants = { .SceneColorSrv = Commands.Read(SceneColor),
-                                                             .HistogramUav = Commands.Write(Targets.Histogram),
-                                                             .InversePreExposure = Targets.InversePreExposure };
-    Commands.SetPipeline(LuminanceHistogramPipeline);
-    Commands.SetRootConstants(HistogramConstants);
-    Commands.Dispatch(PostEffectsTargets::HistogramRows, 1, 1);
-    RunAdaptation(Commands, DeltaSeconds, Targets);
-    RunBloom(Commands, SceneColor, Targets);
-    ToneMap(Commands, SceneColor, RenderTarget, Targets, WindowEncoding);
-    Commands.EndGpuTimestamp();
+    return FG.CreateHistory({ .Name = "Renderer.HDR.AdaptedLuminance", .Format = AdaptedFormat, .Width = 1, .Height = 1 });
 }
 
-void PostEffects::RunBloom(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const PostEffectsTargets& Targets)
+void PostEffects::AddAdaptation(hz::FrameGraph& FG, hz::FrameGraphTexture SceneColor, hz::FrameGraphTexture Exposure, float DeltaSeconds,
+                                float InversePreExposure)
 {
-    if (!GBloom.GetBool() || !Targets.BloomDown[0])
-    {
-        return;
-    }
-    const hz::GPUTexture* const* BloomDown = Targets.BloomDown;
-    const hz::GPUTexture* const* BloomUp = Targets.BloomUp;
-    const hz::GPUTexture&        Adapted = *Targets.Adapted;
-    const uint32_t               BloomWidth = BloomDown[0]->GetWidth();
-    const uint32_t               BloomHeight = BloomDown[0]->GetHeight();
-    constexpr uint32_t           BloomLevels = PostEffectsTargets::BloomLevels;
-    Commands.BeginGpuTimestamp("Bloom");
-    Commands.SetPipeline(BloomDownsamplePipeline);
-    PostBloomDownsampleConstants Downsample = {
-        .InputSrv = Commands.Read(SceneColor),
-        .OutputUav = Commands.Write(BloomDown[0]),
-        .LinearSampler = Sampler.GetIndex(),
-        .AdaptedLuminanceSrv = Commands.Read(Adapted),
-        .Threshold = 1,
-        .AutoExposure = Settings.ToneMapping != ToneMappingMode::None ? 1u : 0u,
-        .Exposure = GExposure.GetFloat() * Targets.InversePreExposure,
-    };
-    Commands.SetRootConstants(Downsample);
+    constexpr uint32_t          HistogramRows = 256;
+    const hz::FrameGraphTexture Histogram =
+        FG.CreateTexture({ .Name = "Renderer.HDR.Histogram", .Format = hz::Format::R32_UINT, .Width = 64, .Height = HistogramRows });
+    hz::FrameGraphPass Measure = FG.AddPass("LuminanceHistogram");
+    Measure.Read(SceneColor);
+    Measure.Write(Histogram);
+    Measure.Execute(
+        [this, SceneColor, Histogram, InversePreExposure](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const LuminanceHistogramConstants Params = {
+                .SceneColorSrv = Resources.GetSrv(SceneColor),
+                .HistogramUav = Resources.GetUav(Histogram),
+                .InversePreExposure = InversePreExposure,
+            };
+            Cmd.SetPipeline(LuminanceHistogramPipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(HistogramRows);
+        });
 
-    Commands.Dispatch((BloomWidth + 15) / 16, (BloomHeight + 15) / 16, 1);
-    // Only the scene downsample is thresholded; the mip levels already carry bright values.
-    Downsample.Threshold = 0;
-    for (uint32_t Level = 1; Level < BloomLevels; ++Level)
-    {
-        Downsample.InputSrv = Commands.Read(BloomDown[Level - 1]);
-        Downsample.OutputUav = Commands.Write(BloomDown[Level]);
-        Commands.SetRootConstants(Downsample);
-        const uint32_t Size = BloomLevelSize(BloomWidth, Level);
+    const hz::FrameGraphBuffer  Scale = FG.CreateBuffer({ .Buffer = { .Size = sizeof(float),
+                                                                      .ElementCount = 1,
+                                                                      .StructStride = sizeof(float),
+                                                                      .Name = "Renderer.HDR.ExposureScale",
+                                                                      .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                                      .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                                                      .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER } });
+    hz::FrameGraphPass          Adapt = FG.AddPass("EyeAdaptation");
+    const hz::FrameGraphTexture Previous = FG.Previous(Exposure);
+    Adapt.Read(Histogram);
+    Adapt.Read(Previous);
+    Adapt.Write(Exposure);
+    Adapt.Write(Scale);
+    const float Delta = fmaxf(DeltaSeconds, 0.0f) * (GAdaptationSpeed.GetFloat() / 3.0f);
+    Adapt.Execute(
+        [this, Histogram, Exposure, Previous, Scale, Delta, Compensation = GExposure.GetFloat()](hz::CommandList&         Cmd,
+                                                                                                 const hz::PassResources& Resources)
+        {
+            const PostLuminanceConstants Params = {
+                .HistogramSrv = Resources.GetSrv(Histogram),
+                .OutputUav = Resources.GetUav(Exposure),
+                .PreviousLuminanceSrv = Resources.GetSrv(Previous),
+                .DeltaSeconds = Delta,
+                .ExposureScaleUav = Resources.GetUav(Scale),
+                .ExposureCompensation = Compensation,
+            };
+            Cmd.SetPipeline(AdaptationPipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(1);
+        });
 
-        Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1);
-    }
-    // up[level] = down[level] + tent(up[level + 1]); the smallest downsample seeds the accumulation.
-    Commands.SetPipeline(BloomUpsamplePipeline);
-    const hz::GPUTexture* Input = BloomDown[BloomLevels - 1];
-    for (uint32_t Level = BloomLevels - 1; Level > 0;)
-    {
-        --Level;
-        const PostBloomUpsampleConstants Upsample = { .DownSrv = Commands.Read(BloomDown[Level]),
-                                                      .InputSrv = Commands.Read(Input),
-                                                      .OutputUav = Commands.Write(BloomUp[Level]),
-                                                      .LinearSampler = Sampler.GetIndex() };
-        Commands.SetRootConstants(Upsample);
-        const uint32_t Size = BloomLevelSize(BloomWidth, Level);
-
-        Commands.Dispatch((Size + 15) / 16, (BloomLevelSize(BloomHeight, Level) + 15) / 16, 1);
-        Input = BloomUp[Level];
-    }
-    Commands.EndGpuTimestamp();
-}
-
-void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, const PostEffectsTargets& Targets)
-{
-    const PostLuminanceConstants Constants = {
-        .HistogramSrv = Commands.Read(Targets.Histogram),
-        .OutputUav = Commands.Write(Targets.Adapted),
-        .PreviousLuminanceSrv = Commands.Read(Targets.AdaptedValid ? Targets.PreviousAdapted : nullptr),
-        .DeltaSeconds = fmaxf(DeltaSeconds, 0.0f) * (GAdaptationSpeed.GetFloat() / 3.0f),
-        .ExposureScaleUav = Commands.Write(ExposureScaleBuffer),
-        .ExposureCompensation = GExposure.GetFloat(),
-    };
-    Commands.SetPipeline(AdaptationPipeline);
-    Commands.SetRootConstants(Constants);
-    Commands.Dispatch(1, 1, 1);
     Readback& Current = Resources.Get(ExposureReadback);
     if (!Current.Buffer.IsValid())
     {
@@ -249,52 +183,125 @@ void PostEffects::RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, c
                                                 .StartState = RESOURCE_STATE_COPY_DEST,
                                                 .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
     }
-    if (!Targets.AdaptedValid)
+    if (!FG.HasHistory(Exposure))
     {
         ++HistoryGeneration;
     }
     Current.Generation = HistoryGeneration;
-    Commands.CopyBuffer(Current.Buffer, 0, ExposureScaleBuffer, 0, sizeof(float));
+    const hz::FrameGraphBuffer Destination = FG.Import(Current.Buffer, true);
+    hz::FrameGraphPass         Copy = FG.AddPass("ExposureReadback");
+    Copy.Read(Scale, RESOURCE_STATE_COPY_SOURCE);
+    Copy.Write(Destination, RESOURCE_STATE_COPY_DEST);
+    Copy.Execute([Scale, Destination](hz::CommandList& Cmd, const hz::PassResources& Resources)
+                 { Cmd.CopyBuffer(*Resources.GetBuffer(Destination), 0, *Resources.GetBuffer(Scale), 0, sizeof(float)); });
 }
 
-void PostEffects::ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
-                          const PostEffectsTargets& Targets, bool WindowEncoding)
+hz::FrameGraphTexture PostEffects::AddBloom(hz::FrameGraph& FG, hz::FrameGraphTexture SceneColor, hz::FrameGraphTexture Exposure,
+                                            float Scale)
 {
-    const uint32_t          Width = RenderTarget.GetWidth();
-    const uint32_t          Height = RenderTarget.GetHeight();
-    const hz::Format        OutputFormat = RenderTarget.GetFormat();
-    const hz::OutputMode    OutputMode = WindowEncoding ? Context.GetOutputMode() : hz::OUTPUT_MODE_SDR;
-    const bool              SrgbTarget = OutputFormat == hz::Format::R8G8B8A8_SRGB || OutputFormat == hz::Format::B8G8R8A8_SRGB;
+    constexpr uint32_t    Levels = 6;
+    hz::FrameGraphTexture Down[Levels];
+    hz::FrameGraphTexture Input = SceneColor;
+    for (uint32_t Level = 0; Level < Levels; ++Level)
+    {
+        Down[Level] = FG.CreateTexture({ .Name = "Renderer.HDR.BloomDown", .Format = BloomFormat, .SizeShift = Level + 1 });
+        hz::FrameGraphPass Pass = FG.AddPass("Bloom.Downsample");
+        Pass.Read(Input);
+        Pass.Read(Exposure);
+        Pass.Write(Down[Level]);
+        Pass.Execute(
+            [this, Input, Exposure, Scale, Output = Down[Level], Threshold = Level == 0,
+             Groups = FG.GetDispatchGroups(Down[Level], 16, 16)](hz::CommandList& Cmd, const hz::PassResources& Resources)
+            {
+                const PostBloomDownsampleConstants Params = {
+                    .InputSrv = Resources.GetSrv(Input),
+                    .OutputUav = Resources.GetUav(Output),
+                    .LinearSampler = Sampler.GetIndex(),
+                    .AdaptedLuminanceSrv = Resources.GetSrv(Exposure),
+                    .Threshold = uint32_t(Threshold),
+                    .AutoExposure = uint32_t(Settings.ToneMapping != ToneMappingMode::None),
+                    .Exposure = Scale,
+                };
+                Cmd.SetPipeline(BloomDownsamplePipeline);
+                Cmd.SetRootConstants(Params);
+                Cmd.Dispatch(Groups.X, Groups.Y);
+            });
+        Input = Down[Level];
+    }
+    for (uint32_t Level = Levels - 1; Level > 0; --Level)
+    {
+        const hz::FrameGraphTexture Up = FG.CreateTexture({ .Name = "Renderer.HDR.BloomUp", .Format = BloomFormat, .SizeShift = Level });
+        hz::FrameGraphPass          Pass = FG.AddPass("Bloom.Upsample");
+        Pass.Read(Down[Level - 1]);
+        Pass.Read(Input);
+        Pass.Write(Up);
+        Pass.Execute(
+            [this, Input, Up, Source = Down[Level - 1], Groups = FG.GetDispatchGroups(Up, 16, 16)](hz::CommandList&         Cmd,
+                                                                                                   const hz::PassResources& Resources)
+            {
+                const PostBloomUpsampleConstants Params = {
+                    .DownSrv = Resources.GetSrv(Source),
+                    .InputSrv = Resources.GetSrv(Input),
+                    .OutputUav = Resources.GetUav(Up),
+                    .LinearSampler = Sampler.GetIndex(),
+                };
+                Cmd.SetPipeline(BloomUpsamplePipeline);
+                Cmd.SetRootConstants(Params);
+                Cmd.Dispatch(Groups.X, Groups.Y);
+            });
+        Input = Up;
+    }
+    return Input;
+}
 
-    const hz::GPUTexture*   Bloom = GBloom.GetBool() ? Targets.BloomUp[0] : nullptr;
-    const PostToneConstants Constants = {
-        .SceneColorSrv = Commands.Read(SceneColor),
-        .AdaptedLuminanceSrv = Commands.Read(Targets.Adapted),
-        .BloomSrv = Commands.Read(Bloom),
-        .LinearSampler = Sampler.GetIndex(),
-        .ToneMapping = (uint32_t)Settings.ToneMapping,
-        .Exposure = GExposure.GetFloat() * Targets.InversePreExposure,
-        .BloomStrength = GBloom.GetBool() && Bloom ? GBloomStrength.GetFloat() : 0.0f,
-        .MaxWhite = Settings.MaxWhite,
-        .P = Settings.UchimuraP,
-        .A = Settings.UchimuraA,
-        .M = Settings.UchimuraM,
-        .L = Settings.UchimuraL,
-        .C = Settings.UchimuraC,
-        .B = Settings.UchimuraB,
-        .StartCompression = Settings.StartCompression,
-        .Desaturation = Settings.Desaturation,
-        .OutputMode = (uint32_t)OutputMode,
-        .EncodeSRGB = OutputMode == hz::OUTPUT_MODE_SDR && !SrgbTarget ? 1u : 0u,
-        .PaperWhiteNits = fmaxf(Settings.PaperWhiteNits, 1.0f),
-        .PeakNits = Context.IsHDREnabled() ? Context.GetHDRMetadata().maxContentLightLevel : 100.0f,
-    };
-    Commands.BeginRendering(
-        { .colorAttachments = { { .pTexture = &RenderTarget, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
-    Commands.SetViewport(0, 0, (float)Width, (float)Height);
-    Commands.SetScissor(0, 0, Width, Height);
-    Commands.SetPipeline(ToneMapPipeline);
-    Commands.SetRootConstants(Constants);
-    Commands.Draw(3);
-    Commands.EndRendering();
+void PostEffects::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out)
+{
+    AddAdaptation(FG, In.Color, In.Exposure, In.DeltaSeconds, In.InversePreExposure);
+    const float                 Scale = GExposure.GetFloat() * In.InversePreExposure;
+    const hz::FrameGraphTexture Bloom = GBloom.GetBool() ? AddBloom(FG, In.Color, In.Exposure, Scale) : hz::FrameGraphTexture{};
+
+    Out.Color = FG.Import(In.Target, true);
+    const hz::OutputMode OutputMode = In.WindowEncoding ? Context.GetOutputMode() : hz::OUTPUT_MODE_SDR;
+    const bool           SrgbTarget = ColorFormat == hz::Format::R8G8B8A8_SRGB || ColorFormat == hz::Format::B8G8R8A8_SRGB;
+    hz::FrameGraphPass   Pass = FG.AddPass("ToneMap");
+    Pass.Write(Out.Color, RESOURCE_STATE_RENDER_TARGET);
+    Pass.Read(In.Color);
+    Pass.Read(In.Exposure);
+    Pass.Read(Bloom);
+    Pass.Execute(
+        [this, SceneColor = In.Color, Exposure = In.Exposure, Out, Bloom, Scale, OutputMode, SrgbTarget,
+         Strength = GBloomStrength.GetFloat()](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const hz::GPUTexture&   Color = *Resources.GetTexture(Out.Color);
+            const PostToneConstants Params = {
+                .SceneColorSrv = Resources.GetSrv(SceneColor),
+                .AdaptedLuminanceSrv = Resources.GetSrv(Exposure),
+                .BloomSrv = Resources.GetSrv(Bloom),
+                .LinearSampler = Sampler.GetIndex(),
+                .ToneMapping = (uint32_t)Settings.ToneMapping,
+                .Exposure = Scale,
+                .BloomStrength = Bloom.IsValid() ? Strength : 0.0f,
+                .MaxWhite = Settings.MaxWhite,
+                .P = Settings.UchimuraP,
+                .A = Settings.UchimuraA,
+                .M = Settings.UchimuraM,
+                .L = Settings.UchimuraL,
+                .C = Settings.UchimuraC,
+                .B = Settings.UchimuraB,
+                .StartCompression = Settings.StartCompression,
+                .Desaturation = Settings.Desaturation,
+                .OutputMode = (uint32_t)OutputMode,
+                .EncodeSRGB = OutputMode == hz::OUTPUT_MODE_SDR && !SrgbTarget ? 1u : 0u,
+                .PaperWhiteNits = fmaxf(Settings.PaperWhiteNits, 1.0f),
+                .PeakNits = Context.IsHDREnabled() ? Context.GetHDRMetadata().maxContentLightLevel : 100.0f,
+            };
+            Cmd.SetPipeline(ToneMapPipeline);
+            Cmd.BeginRendering(
+                { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
+            Cmd.SetViewport(0, 0, float(Color.GetWidth()), float(Color.GetHeight()));
+            Cmd.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
+            Cmd.SetRootConstants(Params);
+            Cmd.Draw(3);
+            Cmd.EndRendering();
+        });
 }

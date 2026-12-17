@@ -2,7 +2,7 @@
 
 #include "Core/IContainer.h"
 #include "Core/IMath.h"
-#include "Graphics/RenderContext.h"
+#include "GBuffer.h"
 #include "Scene/SceneView.h"
 
 // Shared CPU/Slang layout. Direction follows emitted rays; w is perpendicular illuminance in lux.
@@ -43,38 +43,45 @@ struct LightingResources
     hz::BufferSrv         LightingFrame;
     bool                  TraceShadows = false;
     float                 ShadowConeRadius = 0;
-    const hz::GPUTexture* ShadowMap = nullptr;
+    hz::FrameGraphTexture ShadowMap;
     const hz::GPUSampler* ShadowComparisonSampler = nullptr;
-    const hz::GPUTexture* RTShadowAO = nullptr;
-    const hz::GPUTexture* RTReflection = nullptr;
-    // Ambient occlusion for indirect light only; the pass never darkens direct light or the sky.
-    const hz::GPUTexture* GTAO = nullptr;
     const hz::GPUTexture* Environment = nullptr;
     const hz::GPUTexture* Irradiance = nullptr;
     const hz::GPUTexture* BRDFLut = nullptr;
     const hz::GPUSampler* EnvironmentSampler = nullptr;
     const hz::GPUBuffer*  LocalLights = nullptr;
     const hz::GPUBuffer*  ActiveLocalLights = nullptr;
-    const hz::GPUBuffer*  TileLightBitMasks = nullptr;
+    hz::FrameGraphBuffer  TileLightBitMasks;
+
+    void ReadLightBuffers(hz::FrameGraphPass Pass) const;
 };
 
 struct DeferredGBuffer
 {
-    const hz::GPUTexture* Emissive = nullptr;
     const hz::GPUTexture* NormalMaterial = nullptr;
     const hz::GPUTexture* BaseColorMetallic = nullptr;
     const hz::GPUTexture* Depth = nullptr;
     const hz::GPUTexture* Motion = nullptr;
 };
 
-class DeferredLighting
+class DeferredLighting final: public RenderPass
 {
 public:
+    struct Inputs
+    {
+        hz::BufferSrv            Frame;
+        GBuffer::Outputs         Geometry;
+        const LightingResources& Lighting;
+        hz::FrameGraphTexture    Occlusion;
+        hz::FrameGraphTexture    RTShadowAO;
+        hz::FrameGraphTexture    RTReflection;
+    };
+    using Outputs = ColorOutput;
+
     static constexpr hz::Format ColorFormat = hz::Format::B10G11R11_UFLOAT;
 
     explicit DeferredLighting(hz::RenderContext& Context);
-    void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const LightingResources& Resources,
-                 const hz::GPUTexture& Color);
+    void AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out);
 
 private:
     hz::GPUPipeline Pipeline;

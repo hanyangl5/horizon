@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Graphics/RenderContext.h"
+#include "RenderPass.h"
 
 struct TemporalJitter
 {
@@ -8,23 +8,26 @@ struct TemporalJitter
     float Y = 0.0f;
 };
 
-struct TemporalAAInputs
-{
-    const hz::GPUTexture* Color = nullptr;
-    const hz::GPUTexture* Opaque = nullptr;
-    const hz::GPUTexture* Depth = nullptr;
-    const hz::GPUTexture* Motion = nullptr;
-    const hz::GPUTexture* History = nullptr;
-};
-
-class TemporalAA
+class TemporalAA final: public RenderPass
 {
 public:
+    struct Inputs
+    {
+        hz::BufferSrv         Frame;
+        const hz::GPUSampler& Sampler;
+        hz::FrameGraphTexture Color;
+        hz::FrameGraphTexture Opaque;
+        hz::FrameGraphTexture Depth;
+        hz::FrameGraphTexture Motion;
+        TemporalJitter        Jitter;
+        TemporalJitter        PreviousJitter;
+    };
+    using Outputs = ColorOutput;
+
     static constexpr hz::Format HistoryFormat = hz::Format::R16G16B16A16_SFLOAT;
     explicit TemporalAA(hz::RenderContext& Context);
     static TemporalJitter GetJitter(uint32_t FrameIndex, uint32_t Width, uint32_t Height);
-    void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::GPUSampler& Sampler, const TemporalAAInputs& Inputs,
-                 const hz::GPUTexture& Output, TemporalJitter Jitter, TemporalJitter PreviousJitter) const;
+    void                  AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out) const;
 
 private:
     hz::GPUPipeline Pipeline;

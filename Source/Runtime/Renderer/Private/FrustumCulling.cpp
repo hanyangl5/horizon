@@ -1,6 +1,5 @@
 #include "FrustumCulling.h"
 #include "RendererConstants.h"
-#include "Profiler/IProfiler.h"
 
 static constexpr uint32_t MaxGroupsX = 65535;
 
@@ -24,49 +23,54 @@ CullingFrustum BuildFrustum(const Matrix4& ViewProjection, const Matrix4& Invers
     return Result;
 }
 
-FrustumCulling::FrustumCulling(hz::RenderContext& Context)
+FrustumCulling::FrustumCulling(hz::RenderContext& Context): RenderPass(Context, "GPU Frustum Culling")
 {
-    Pipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.FrustumCull" } },
-                          .pFileName = "Geometry/FrustumCulling.slang" },
-          .Name = "Renderer.FrustumCull" });
+    Pipeline = CreateComputePipeline("Renderer.FrustumCull", "Geometry/FrustumCulling.slang");
     ASSERT(Pipeline.IsValid());
 }
 
-void FrustumCulling::Execute(hz::CommandList& Commands, const FrameData& Camera, const hz::SceneView& View, const hz::GpuDrawList& Draws,
-                             bool Culling)
+void FrustumCulling::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out)
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("FrustumCulling::Execute");
-    const uint32_t InstanceCount = View.Scene.GetInstances().Count;
+    const uint32_t InstanceCount = In.View.Scene.GetInstances().Count;
     const uint32_t GroupCount = hz::GpuDrawList::VisibilityMaskCount(InstanceCount);
-    Commands.BeginGpuTimestamp("GPU Frustum Culling");
-    Commands.SetPipeline(Pipeline);
-    const CullingConstants Binding = { .InstancesSrv = Commands.Read(View.GpuScene.GetBuffers().instances),
-                                       .InstanceCount = InstanceCount,
-                                       .PrimitiveVisibilityUav = Commands.Write(Draws.GetPrimitiveVisibility()),
-                                       .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
-                                       .DrawListCount = Draws.GetListCount(),
-                                       .CullingEnabled = Culling ? 1u : 0u,
-                                       .GroupsX = TF_MIN(GroupCount, MaxGroupsX),
-                                       .MeshletWorkUav = Draws.HasMeshlets() ? Commands.Write(Draws.GetMeshletWork()) : UINT32_MAX,
-                                       .ViewFrustum = BuildFrustum(Camera.ViewProjection, Camera.InverseViewProjection) };
-    Commands.SetRootConstants(Binding);
     // Even an empty view must reset the list counters.
     static_assert(hz::GpuDrawList::MaxLists <= hz::GpuDrawList::InstancesPerMask);
-    Commands.Dispatch(Binding.GroupsX, (GroupCount + MaxGroupsX - 1) / MaxGroupsX);
-    Commands.EndGpuTimestamp();
+    const hz::DispatchGroups   Groups = { .X = TF_MIN(GroupCount, MaxGroupsX), .Y = (GroupCount + MaxGroupsX - 1) / MaxGroupsX };
+    hz::FrameGraphPass         Pass = FG.AddPass(GetName());
+    const hz::FrameGraphBuffer Instances = Pass.Read(&In.View.GpuScene.GetBuffers().instances);
+    Out = { .PrimitiveVisibility = FG.Import(In.Draws.GetPrimitiveVisibility()), .Counts = FG.Import(In.Draws.GetDrawCounts()) };
+    Pass.Write(Out.PrimitiveVisibility);
+    Pass.Write(Out.Counts);
+    if (In.Draws.HasMeshlets())
+    {
+        Out.MeshletWork = FG.Import(In.Draws.GetMeshletWork());
+        Pass.Write(Out.MeshletWork);
+    }
+    Pass.Execute(
+        [this, Groups, Instances, InstanceCount, Out, ListCount = In.Draws.GetListCount(), Enabled = In.Culling,
+         &Camera = In.Camera](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const CullingConstants Params = {
+                .InstancesSrv = Resources.GetSrv(Instances),
+                .InstanceCount = InstanceCount,
+                .PrimitiveVisibilityUav = Resources.GetUav(Out.PrimitiveVisibility),
+                .DrawCountsUav = Resources.GetUav(Out.Counts),
+                .DrawListCount = ListCount,
+                .CullingEnabled = uint32_t(Enabled),
+                .GroupsX = Groups.X,
+                .MeshletWorkUav = Resources.GetUav(Out.MeshletWork),
+                .ViewFrustum = BuildFrustum(Camera.ViewProjection, Camera.InverseViewProjection),
+            };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(Groups.X, Groups.Y);
+        });
 }
 
-BuildDrawCommands::BuildDrawCommands(hz::RenderContext& Context)
+BuildDrawCommands::BuildDrawCommands(hz::RenderContext& Context): RenderPass(Context, "Build Draw Commands")
 {
-    Pipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.BuildDrawCommands" } },
-                          .pFileName = "Geometry/BuildDrawCommands.slang" },
-          .Name = "Renderer.BuildDrawCommands" });
-    MeshletPipeline = Context.CreateComputePipeline(
-        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.MeshletCulling" } },
-                          .pFileName = "Geometry/MeshletCulling.slang" },
-          .Name = "Renderer.MeshletCulling" });
+    Pipeline = CreateComputePipeline("Renderer.BuildDrawCommands", "Geometry/BuildDrawCommands.slang");
+    MeshletPipeline = CreateComputePipeline("Renderer.MeshletCulling", "Geometry/MeshletCulling.slang");
     ASSERT(Pipeline.IsValid() && MeshletPipeline.IsValid());
 }
 
@@ -82,50 +86,91 @@ struct MeshletCullConstants
     uint32_t DrawListCount;
 };
 
-void BuildDrawCommands::Execute(hz::CommandList& Commands, const hz::SceneView& View, const hz::GpuDrawList& Draws, hz::BufferSrv Frame,
-                                bool ConeCulling)
+void BuildDrawCommands::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out)
 {
+    const hz::GpuDrawList& Draws = In.Draws;
+    Out = { .Counts = In.Culling.Counts };
     if (!Draws.GetCount())
     {
         return;
     }
-    Commands.BeginGpuTimestamp("Build Draw Commands");
-    Commands.SetPipeline(Pipeline);
-    const uint32_t           GroupCount = (Draws.GetCount() + 63) / 64;
-    const BuildDrawConstants Binding = { .DrawsSrv = Commands.Read(Draws.GetDrawData()),
-                                         .PrimitiveVisibilitySrv = Commands.Read(Draws.GetPrimitiveVisibility()),
-                                         .DrawListsSrv = Commands.Read(Draws.GetDrawLists()),
-                                         .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
-                                         .DrawCount = Draws.GetCount(),
-                                         .DrawListCount = Draws.GetListCount(),
-                                         .GroupsX = TF_MIN(GroupCount, MaxGroupsX),
-                                         .MeshletWorkUav = Draws.HasMeshlets() ? Commands.Write(Draws.GetMeshletWork()) : UINT32_MAX };
-    Commands.SetRootConstants(Binding);
+
+    const uint32_t                GroupCount = (Draws.GetCount() + 63) / 64;
+    const hz::DispatchGroups      Groups = { .X = TF_MIN(GroupCount, MaxGroupsX), .Y = (GroupCount + MaxGroupsX - 1) / MaxGroupsX };
+    hz::FrameGraphPass            Build = FG.AddPass(GetName());
+    const hz::FrameGraphBuffer    DrawData = Build.Read(&Draws.GetDrawData());
+    const hz::FrameGraphBuffer    DrawLists = Build.Read(&Draws.GetDrawLists());
+    const FrustumCulling::Outputs Culling = In.Culling;
+    Build.Read(Culling.PrimitiveVisibility);
+    Build.Modify(Culling.Counts);
     for (uint32_t List = 0; List < Draws.GetListCount(); ++List)
     {
-        Commands.Write(Draws.GetCommands({ List }));
+        const hz::GPUBuffer& Commands = Draws.GetCommands({ .index = List });
+        if (Commands.IsValid())
+        {
+            Out.Lists[List] = FG.Import(Commands);
+            Build.Write(Out.Lists[List]);
+        }
     }
-    Commands.Dispatch(Binding.GroupsX, (GroupCount + MaxGroupsX - 1) / MaxGroupsX);
-    Commands.EndGpuTimestamp();
-
-    if (!Draws.HasMeshlets())
+    if (Culling.MeshletWork.IsValid())
+    {
+        Build.Modify(Culling.MeshletWork);
+    }
+    Build.Execute(
+        [this, Groups, DrawData, DrawLists, Culling, Count = Draws.GetCount(),
+         ListCount = Draws.GetListCount()](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const BuildDrawConstants Params = {
+                .DrawsSrv = Resources.GetSrv(DrawData),
+                .PrimitiveVisibilitySrv = Resources.GetSrv(Culling.PrimitiveVisibility),
+                .DrawListsSrv = Resources.GetSrv(DrawLists),
+                .DrawCountsUav = Resources.GetUav(Culling.Counts),
+                .DrawCount = Count,
+                .DrawListCount = ListCount,
+                .GroupsX = Groups.X,
+                .MeshletWorkUav = Resources.GetUav(Culling.MeshletWork),
+            };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(Groups.X, Groups.Y);
+        });
+    if (!Culling.MeshletWork.IsValid())
     {
         return;
     }
-    ASSERT(Frame.IsValid());
-    Commands.BeginGpuTimestamp("Meshlet Culling");
-    Commands.SetPipeline(MeshletPipeline);
-    const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
-    // Both dispatches append to disjoint command ranges. Only the counters need a UAV barrier between them.
-    const MeshletCullConstants Meshlets = { .DrawsSrv = Binding.DrawsSrv,
-                                            .InstancesSrv = Commands.Read(Gpu.instances),
-                                            .MaterialsSrv = ConeCulling ? Commands.Read(Gpu.materials) : UINT32_MAX,
-                                            .FrameSrv = Commands.Read(Frame),
-                                            .MeshletWorkSrv = Commands.Read(Draws.GetMeshletWork()),
-                                            .DrawListsSrv = Binding.DrawListsSrv,
-                                            .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
-                                            .DrawListCount = Binding.DrawListCount };
-    Commands.SetRootConstants(Meshlets);
-    Commands.DispatchIndirect(Draws.GetMeshletWork(), 0);
-    Commands.EndGpuTimestamp();
+    ASSERT(In.Frame.IsValid());
+    hz::FrameGraphPass         Cull = FG.AddPass("Meshlet Culling");
+    const hz::GpuSceneBuffers& Gpu = In.View.GpuScene.GetBuffers();
+    const hz::FrameGraphBuffer Instances = Cull.Read(&Gpu.instances);
+    const hz::FrameGraphBuffer Materials = Cull.Read(In.ConeCulling ? &Gpu.materials : nullptr);
+    Cull.Read(DrawData);
+    Cull.Read(In.Frame.Buffer);
+    Cull.Read(Culling.MeshletWork, RESOURCE_STATE_SHADER_RESOURCE | RESOURCE_STATE_INDIRECT_ARGUMENT);
+    Cull.Read(DrawLists);
+    Cull.Modify(Culling.Counts);
+    for (hz::FrameGraphBuffer List : Out.Lists)
+    {
+        if (List.IsValid())
+        {
+            Cull.Modify(List);
+        }
+    }
+    Cull.Execute(
+        [this, DrawData, DrawLists, Instances, Materials, Frame = In.Frame.Index, Culling,
+         ListCount = Draws.GetListCount()](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const MeshletCullConstants Params = {
+                .DrawsSrv = Resources.GetSrv(DrawData),
+                .InstancesSrv = Resources.GetSrv(Instances),
+                .MaterialsSrv = Resources.GetSrv(Materials),
+                .FrameSrv = Frame,
+                .MeshletWorkSrv = Resources.GetSrv(Culling.MeshletWork),
+                .DrawListsSrv = Resources.GetSrv(DrawLists),
+                .DrawCountsUav = Resources.GetUav(Culling.Counts),
+                .DrawListCount = ListCount,
+            };
+            Cmd.SetPipeline(MeshletPipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.DispatchIndirect(*Resources.GetBuffer(Culling.MeshletWork), 0);
+        });
 }

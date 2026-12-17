@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Horizon */
-#include "Graphics/RenderContext.h"
+#include "Graphics/CommandList.h"
 #include "Profiler/IProfiler.h"
 #include "../../../RHI/Private/RendererResourceAPI.h"
 
@@ -11,6 +11,8 @@
 
 hz::CommandList::~CommandList()
 {
+    ASSERT(!arrlen(Uploads));
+    arrfree(Uploads);
     arrfree(bufferBarriers);
     arrfree(textureBarriers);
     arrfree(renderTargetBarriers);
@@ -35,64 +37,47 @@ void hz::CommandList::Clear()
     pCurrentDrawIndirectSignature = nullptr;
 }
 
-void hz::CommandList::Barrier(uint32_t BufferCount, BufferBarrier* BufferBarriers, uint32_t TextureCount, TextureBarrier* TextureBarriers,
-                              uint32_t RenderTargetCount, RenderTargetBarrier* RenderTargetBarriers)
+Cmd* hz::CommandList::Get()
 {
-    if (BufferCount || TextureCount || RenderTargetCount)
-    {
-        cmdResourceBarrier(pCmd, BufferCount, BufferBarriers, TextureCount, TextureBarriers, RenderTargetCount, RenderTargetBarriers);
-    }
+    FlushBarriers();
+    return pCmd;
 }
+
+void hz::CommandList::AliasingBarrier(const GPUBuffer& Buffer) { cmdActivateAlias(Get(), Buffer.Get(), nullptr); }
+
+void hz::CommandList::AliasingBarrier(const GPUTexture& Texture) { cmdActivateAlias(Get(), nullptr, Texture.Get()); }
 
 void hz::CommandList::AddBufferBarriers(hz::Span<const hz::GPUBuffer*> Buffers, bool Storage)
 {
-    for (const hz::GPUBuffer* BufferValue : Buffers)
+    for (const GPUBuffer* Value : Buffers)
     {
-        if (!BufferValue || !BufferValue->IsValid() || BufferValue->usage != RESOURCE_MEMORY_USAGE_GPU_ONLY)
+        if (Value)
         {
-            continue;
+            Transition(*Value, Storage ? RESOURCE_STATE_UNORDERED_ACCESS : Value->ShaderReadState());
         }
-        ResourceState StateValue = RESOURCE_STATE_UNORDERED_ACCESS;
-        if (!Storage)
-        {
-            StateValue = RESOURCE_STATE_SHADER_RESOURCE;
-            if (BufferValue->Descriptors & (DESCRIPTOR_TYPE_VERTEX_BUFFER | DESCRIPTOR_TYPE_UNIFORM_BUFFER))
-            {
-                StateValue |= RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
-            }
-            if (BufferValue->Descriptors & DESCRIPTOR_TYPE_INDEX_BUFFER)
-            {
-                StateValue |= RESOURCE_STATE_INDEX_BUFFER;
-            }
-            if (BufferValue->Descriptors & DESCRIPTOR_TYPE_INDIRECT_BUFFER)
-            {
-                StateValue |= RESOURCE_STATE_INDIRECT_ARGUMENT;
-            }
-        }
-        if (BufferValue->state != StateValue || Storage)
-        {
-            const BufferBarrier BufferBarrierValue = { .pBuffer = BufferValue->pBuffer,
-                                                       .currentState = BufferValue->state,
-                                                       .newState = StateValue };
-            arrpush(bufferBarriers, BufferBarrierValue);
-            BufferValue->state = StateValue;
-        }
+    }
+}
+
+void hz::CommandList::Transition(const GPUBuffer& Buffer, ResourceState State)
+{
+    if (Buffer.IsValid() && Buffer.usage == RESOURCE_MEMORY_USAGE_GPU_ONLY &&
+        (Buffer.state != State || State == RESOURCE_STATE_UNORDERED_ACCESS))
+    {
+        const BufferBarrier Barrier = { .pBuffer = Buffer.pBuffer, .currentState = Buffer.state, .newState = State };
+        arrpush(bufferBarriers, Barrier);
+        Buffer.state = State;
     }
 }
 
 void hz::CommandList::Indirect(const GPUBuffer& Buffer)
 {
-    if (Buffer.IsValid() && !(Buffer.state & RESOURCE_STATE_INDIRECT_ARGUMENT))
+    if (!(Buffer.state & RESOURCE_STATE_INDIRECT_ARGUMENT))
     {
-        const BufferBarrier Transition = { .pBuffer = Buffer.pBuffer,
-                                           .currentState = Buffer.state,
-                                           .newState = RESOURCE_STATE_INDIRECT_ARGUMENT };
-        arrpush(bufferBarriers, Transition);
-        Buffer.state = RESOURCE_STATE_INDIRECT_ARGUMENT;
+        Transition(Buffer, RESOURCE_STATE_INDIRECT_ARGUMENT);
     }
 }
 
-void hz::CommandList::AddTextureBarrier(const GPUTexture& TextureValue, ResourceState StateValue)
+void hz::CommandList::Transition(const GPUTexture& TextureValue, ResourceState StateValue)
 {
     if (TextureValue.state != StateValue || StateValue == RESOURCE_STATE_UNORDERED_ACCESS)
     {
@@ -124,7 +109,7 @@ uint32_t hz::CommandList::Read(const GPUTexture* Texture)
     {
         return UINT32_MAX;
     }
-    AddTextureBarrier(*Texture, RESOURCE_STATE_SHADER_RESOURCE);
+    Transition(*Texture, RESOURCE_STATE_SHADER_RESOURCE);
     return Texture->GetSrvIndex();
 }
 
@@ -134,7 +119,7 @@ uint32_t hz::CommandList::Write(const GPUTexture* Texture)
     {
         return UINT32_MAX;
     }
-    AddTextureBarrier(*Texture, RESOURCE_STATE_UNORDERED_ACCESS);
+    Transition(*Texture, RESOURCE_STATE_UNORDERED_ACCESS);
     return Texture->GetUavIndex();
 }
 
@@ -144,7 +129,7 @@ uint32_t hz::CommandList::Read(BufferSrv View)
     {
         return UINT32_MAX;
     }
-    AddBufferBarriers({ View.Buffer }, false);
+    Transition(*View.Buffer, View.Buffer->ShaderReadState());
     return View.Index;
 }
 
@@ -154,7 +139,7 @@ uint32_t hz::CommandList::Read(const GPUBuffer* Buffer)
     {
         return UINT32_MAX;
     }
-    AddBufferBarriers({ Buffer }, false);
+    Transition(*Buffer, Buffer->ShaderReadState());
     return Buffer->GetSrvIndex();
 }
 
@@ -164,7 +149,7 @@ uint32_t hz::CommandList::Write(const GPUBuffer& Buffer)
     {
         return UINT32_MAX;
     }
-    AddBufferBarriers({ &Buffer }, true);
+    Transition(Buffer, RESOURCE_STATE_UNORDERED_ACCESS);
     return Buffer.GetUavIndex();
 }
 
@@ -177,7 +162,7 @@ void hz::CommandList::Read(Span<const GPUTexture*> Textures)
     {
         if (Texture && Texture->IsValid())
         {
-            AddTextureBarrier(*Texture, RESOURCE_STATE_SHADER_RESOURCE);
+            Transition(*Texture, RESOURCE_STATE_SHADER_RESOURCE);
         }
     }
 }
@@ -188,7 +173,7 @@ void hz::CommandList::Write(Span<const GPUTexture*> Textures)
     {
         if (Texture && Texture->IsValid())
         {
-            AddTextureBarrier(*Texture, RESOURCE_STATE_UNORDERED_ACCESS);
+            Transition(*Texture, RESOURCE_STATE_UNORDERED_ACCESS);
         }
     }
 }
@@ -213,7 +198,7 @@ void hz::CommandList::BeginRendering(const hz::RenderPassDesc& Desc)
     for (uint32_t I = 0; I < Desc.colorAttachments.Count; ++I)
     {
         const hz::ColorAttachment& Input = Desc.colorAttachments.Data[I];
-        AddTextureBarrier(*Input.pTexture, RESOURCE_STATE_RENDER_TARGET);
+        Transition(*Input.pTexture, RESOURCE_STATE_RENDER_TARGET);
         Bind.renderTargets[I] = {
             .pRenderTarget = Input.pTexture->pRenderTarget,
             .loadAction = Input.loadAction,
@@ -226,7 +211,12 @@ void hz::CommandList::BeginRendering(const hz::RenderPassDesc& Desc)
     if (Desc.depthAttachment.pTexture)
     {
         const hz::DepthAttachment& Input = Desc.depthAttachment;
-        AddTextureBarrier(*Input.pTexture, RESOURCE_STATE_DEPTH_WRITE);
+        ASSERT(!Input.ReadOnly || Input.loadAction == LOAD_ACTION_LOAD);
+        // A read-only DSV can share a pass with the depth SRV. Preserve the combined state.
+        if (!Input.ReadOnly || !(Input.pTexture->state & RESOURCE_STATE_DEPTH_READ))
+        {
+            Transition(*Input.pTexture, Input.ReadOnly ? RESOURCE_STATE_DEPTH_READ : RESOURCE_STATE_DEPTH_WRITE);
+        }
         Bind.depthStencil = {
             .pDepthStencil = Input.pTexture->pRenderTarget,
             .loadAction = Input.loadAction,
@@ -235,6 +225,7 @@ void hz::CommandList::BeginRendering(const hz::RenderPassDesc& Desc)
             .storeAction = Input.storeAction,
             .ClearValue = Input.ClearValue,
             .overrideClearValue = Input.loadAction == LOAD_ACTION_CLEAR,
+            .ReadOnly = Input.ReadOnly,
         };
     }
 
@@ -304,7 +295,7 @@ void hz::CommandList::DrawIndirect(const hz::GPUBuffer& BufferValue, uint64_t Of
         Indirect(*CountBuffer);
     }
     FlushBarriers();
-    cmdExecuteIndirect(pCmd, pCurrentDrawIndirectSignature ? pCurrentDrawIndirectSignature : pContext->pDrawIndirectSignature, MaxDrawCount,
+    cmdExecuteIndirect(pCmd, pCurrentDrawIndirectSignature ? pCurrentDrawIndirectSignature : Device->Draw, MaxDrawCount,
                        BufferValue.pBuffer, Offset, CountBuffer ? CountBuffer->pBuffer : nullptr, CountOffset);
 }
 
@@ -312,7 +303,7 @@ void hz::CommandList::DrawIndexedIndirect(const hz::GPUBuffer& BufferValue, uint
 {
     Indirect(BufferValue);
     FlushBarriers();
-    cmdExecuteIndirect(pCmd, pContext->pDrawIndexedIndirectSignature, DrawCount, BufferValue.pBuffer, Offset, nullptr, 0);
+    cmdExecuteIndirect(pCmd, Device->DrawIndexed, DrawCount, BufferValue.pBuffer, Offset, nullptr, 0);
 }
 
 void hz::CommandList::Dispatch(uint32_t X, uint32_t Y, uint32_t Z)
@@ -325,7 +316,16 @@ void hz::CommandList::DispatchIndirect(const hz::GPUBuffer& BufferValue, uint64_
 {
     Indirect(BufferValue);
     FlushBarriers();
-    cmdExecuteIndirect(pCmd, pContext->pDispatchIndirectSignature, 1, BufferValue.pBuffer, Offset, nullptr, 0);
+    cmdExecuteIndirect(pCmd, Device->Dispatch, 1, BufferValue.pBuffer, Offset, nullptr, 0);
+}
+
+void hz::CommandList::ReleaseUploads(Renderer* Renderer)
+{
+    for (uint32_t I = 0; I < (uint32_t)arrlen(Uploads); ++I)
+    {
+        removeBuffer(Renderer, Uploads[I]);
+    }
+    arrsetlen(Uploads, 0);
 }
 
 Buffer* hz::CommandList::CreateUploadBuffer(uint64_t Size)
@@ -339,8 +339,8 @@ Buffer* hz::CommandList::CreateUploadBuffer(uint64_t Size)
         .StartState = RESOURCE_STATE_GENERIC_READ,
     };
     Buffer* BufferValue = nullptr;
-    addBuffer(pContext->pRenderer, &Desc, &BufferValue);
-    arrpush(pContext->commandResources[commandIndex].transientBuffers, BufferValue);
+    addBuffer(pCmd->pRenderer, &Desc, &BufferValue);
+    arrpush(Uploads, BufferValue);
     return BufferValue;
 }
 
@@ -359,52 +359,26 @@ void hz::CommandList::CopyBufferRegions(const hz::GPUBuffer& Dst, const hz::GPUB
     FlushBarriers();
     const ResourceState DstState = Dst.state;
     const ResourceState SrcState = Src.state;
-    if (Dst.usage == RESOURCE_MEMORY_USAGE_GPU_ONLY && Dst.state != RESOURCE_STATE_COPY_DEST)
-    {
-        const BufferBarrier DstBarrier = {
-            .pBuffer = Dst.pBuffer,
-            .currentState = Dst.state,
-            .newState = RESOURCE_STATE_COPY_DEST,
-        };
-        arrpush(bufferBarriers, DstBarrier);
-        Dst.state = RESOURCE_STATE_COPY_DEST;
-    }
-    if (Src.usage == RESOURCE_MEMORY_USAGE_GPU_ONLY && Src.state != RESOURCE_STATE_COPY_SOURCE)
-    {
-        const BufferBarrier SrcBarrier = {
-            .pBuffer = Src.pBuffer,
-            .currentState = Src.state,
-            .newState = RESOURCE_STATE_COPY_SOURCE,
-        };
-        arrpush(bufferBarriers, SrcBarrier);
-        Src.state = RESOURCE_STATE_COPY_SOURCE;
-    }
+    Transition(Dst, RESOURCE_STATE_COPY_DEST);
+    Transition(Src, RESOURCE_STATE_COPY_SOURCE);
     FlushBarriers();
     for (const BufferCopyRegion& Region : Regions)
     {
         cmdUpdateBuffer(pCmd, Dst.pBuffer, Region.dstOffset, Src.pBuffer, Region.srcOffset, Region.Size);
     }
 
-    if (Dst.state != DstState)
-    {
-        const BufferBarrier DstBarrier = {
-            .pBuffer = Dst.pBuffer,
-            .currentState = Dst.state,
-            .newState = DstState,
-        };
-        arrpush(bufferBarriers, DstBarrier);
-        Dst.state = DstState;
-    }
-    if (Src.state != SrcState)
-    {
-        const BufferBarrier SrcBarrier = {
-            .pBuffer = Src.pBuffer,
-            .currentState = Src.state,
-            .newState = SrcState,
-        };
-        arrpush(bufferBarriers, SrcBarrier);
-        Src.state = SrcState;
-    }
+    Transition(Dst, DstState);
+    Transition(Src, SrcState);
+    FlushBarriers();
+}
+
+void hz::CommandList::CopyUpload(const GPUBuffer& Dst, uint64_t DstOffset, Buffer* Upload, uint64_t Size)
+{
+    const ResourceState Previous = Dst.state;
+    Transition(Dst, RESOURCE_STATE_COPY_DEST);
+    FlushBarriers();
+    cmdUpdateBuffer(pCmd, Dst.pBuffer, DstOffset, Upload, 0, Size);
+    Transition(Dst, Previous);
     FlushBarriers();
 }
 
@@ -429,24 +403,7 @@ void hz::CommandList::FillBuffer(const hz::GPUBuffer& Dst, uint64_t DstOffset, u
     {
         Buffer* Upload = CreateUploadBuffer(Size);
         Fill(Upload->pCpuMappedAddress);
-
-        const ResourceState DstState = Dst.state;
-        BufferBarrier       DstBarrier = { .pBuffer = Dst.pBuffer };
-        if (Dst.state != RESOURCE_STATE_COPY_DEST)
-        {
-            DstBarrier.currentState = Dst.state;
-            DstBarrier.newState = RESOURCE_STATE_COPY_DEST;
-            Barrier(1, &DstBarrier, 0, nullptr, 0, nullptr);
-            Dst.state = RESOURCE_STATE_COPY_DEST;
-        }
-        cmdUpdateBuffer(pCmd, Dst.pBuffer, DstOffset, Upload, 0, Size);
-        if (Dst.state != DstState)
-        {
-            DstBarrier.currentState = Dst.state;
-            DstBarrier.newState = DstState;
-            Barrier(1, &DstBarrier, 0, nullptr, 0, nullptr);
-            Dst.state = DstState;
-        }
+        CopyUpload(Dst, DstOffset, Upload, Size);
     }
 }
 
@@ -461,24 +418,7 @@ void hz::CommandList::UpdateBuffer(const hz::GPUBuffer& Dst, uint64_t DstOffset,
     {
         Buffer* Upload = CreateUploadBuffer(Size);
         memcpy(Upload->pCpuMappedAddress, Data, (size_t)Size);
-
-        const ResourceState DstState = Dst.state;
-        BufferBarrier       DstBarrier = { .pBuffer = Dst.pBuffer };
-        if (Dst.state != RESOURCE_STATE_COPY_DEST)
-        {
-            DstBarrier.currentState = Dst.state;
-            DstBarrier.newState = RESOURCE_STATE_COPY_DEST;
-            Barrier(1, &DstBarrier, 0, nullptr, 0, nullptr);
-            Dst.state = RESOURCE_STATE_COPY_DEST;
-        }
-        cmdUpdateBuffer(pCmd, Dst.pBuffer, DstOffset, Upload, 0, Size);
-        if (Dst.state != DstState)
-        {
-            DstBarrier.currentState = Dst.state;
-            DstBarrier.newState = DstState;
-            Barrier(1, &DstBarrier, 0, nullptr, 0, nullptr);
-            Dst.state = DstState;
-        }
+        CopyUpload(Dst, DstOffset, Upload, Size);
     }
 }
 
@@ -487,12 +427,12 @@ void hz::CommandList::CopyTexture(const hz::GPUTexture& Dst, const hz::GPUTextur
     FlushBarriers();
     const ResourceState DstState = Dst.state;
     const ResourceState SrcState = Src.state;
-    AddTextureBarrier(Dst, RESOURCE_STATE_COPY_DEST);
-    AddTextureBarrier(Src, RESOURCE_STATE_COPY_SOURCE);
+    Transition(Dst, RESOURCE_STATE_COPY_DEST);
+    Transition(Src, RESOURCE_STATE_COPY_SOURCE);
     FlushBarriers();
     cmdCopyTexture(pCmd, Dst.pTexture, Src.pTexture);
-    AddTextureBarrier(Dst, DstState);
-    AddTextureBarrier(Src, SrcState);
+    Transition(Dst, DstState);
+    Transition(Src, SrcState);
     FlushBarriers();
 }
 
@@ -517,7 +457,7 @@ void hz::CommandList::PopDebugGroupLabel() const { cmdEndDebugMarker(pCmd); }
 void hz::CommandList::BeginGpuFrameProfile()
 {
     if (gpuProfilerToken != PROFILE_INVALID_TOKEN)
-        cmdBeginGpuFrameProfile(pCmd, gpuProfilerToken);
+        cmdBeginGpuFrameProfile(pCmd, gpuProfilerToken, false);
 }
 void hz::CommandList::EndGpuFrameProfile()
 {

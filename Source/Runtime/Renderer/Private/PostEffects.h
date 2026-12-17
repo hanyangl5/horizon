@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Graphics/FrameResources.h"
-#include "Graphics/RenderContext.h"
+#include "RenderPass.h"
 
 enum class ToneMappingMode : uint32_t
 {
@@ -26,47 +26,37 @@ struct PostEffectsSettings
     float           PaperWhiteNits = 203.0f;
 };
 
-struct PostEffectsTargets
-{
-    static constexpr uint32_t HistogramBins = 64;
-    static constexpr uint32_t HistogramRows = 256;
-    static constexpr uint32_t BloomLevels = 6;
-
-    const hz::GPUTexture* Histogram = nullptr;
-    // Downsamples from half the viewport; Up accumulates back, so the smallest level only needs its downsample.
-    const hz::GPUTexture* BloomDown[BloomLevels] = {};
-    const hz::GPUTexture* BloomUp[BloomLevels - 1] = {};
-    // 1x1 exposure: Previous is last frame's adapted value, Adapted receives this frame's.
-    const hz::GPUTexture* PreviousAdapted = nullptr;
-    const hz::GPUTexture* Adapted = nullptr;
-    // Start directly at the metered luminance when history is invalid.
-    bool                  AdaptedValid = false;
-    float                 InversePreExposure = 1.0f;
-};
-
-class PostEffects
+class PostEffects final: public RenderPass
 {
 public:
+    struct Inputs
+    {
+        hz::FrameGraphTexture Color;
+        hz::FrameGraphTexture Exposure;
+        const hz::GPUTexture& Target;
+        float                 DeltaSeconds;
+        float                 InversePreExposure;
+        bool                  WindowEncoding;
+    };
+    using Outputs = ColorOutput;
+
     static constexpr hz::Format AdaptedFormat = hz::Format::R32_SFLOAT;
     static constexpr hz::Format BloomFormat = hz::Format::B10G11R11_UFLOAT;
 
     PostEffects(hz::RenderContext& Context, const hz::FrameResources& Resources);
-    float GetPreExposure(bool HistoryValid) const;
+    float                 GetPreExposure(bool HistoryValid) const;
     // Rebuilds the tone map pipeline when the output format changes.
-    void Resize(hz::Format OutputFormat);
-    void Execute(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget, float DeltaSeconds,
-                 const PostEffectsTargets& Targets, bool WindowEncoding);
+    void                  Resize(hz::Format OutputFormat);
+    hz::FrameGraphTexture CreateExposure(hz::FrameGraph& FG) const;
+    void                  AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out);
 
     PostEffectsSettings Settings;
 
 private:
-    void RunBloom(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const PostEffectsTargets& Targets);
-    void RunAdaptation(hz::CommandList& Commands, float DeltaSeconds, const PostEffectsTargets& Targets);
-    void ToneMap(hz::CommandList& Commands, const hz::GPUTexture& SceneColor, const hz::GPUTexture& RenderTarget,
-                 const PostEffectsTargets& Targets, bool WindowEncoding);
+    hz::FrameGraphTexture AddBloom(hz::FrameGraph& FG, hz::FrameGraphTexture SceneColor, hz::FrameGraphTexture Exposure, float Scale);
+    void AddAdaptation(hz::FrameGraph& FG, hz::FrameGraphTexture SceneColor, hz::FrameGraphTexture Exposure, float DeltaSeconds,
+                       float InversePreExposure);
 
-    hz::RenderContext& Context;
-    hz::GPUBuffer      ExposureScaleBuffer;
     struct Readback
     {
         hz::GPUBuffer Buffer;
@@ -75,11 +65,11 @@ private:
     const hz::FrameResources&   Resources;
     hz::FrameResource<Readback> ExposureReadback;
     uint64_t                    HistoryGeneration = 0;
-    hz::GPUSampler     Sampler;
+    hz::GPUSampler              Sampler;
     hz::GPUPipeline             LuminanceHistogramPipeline;
-    hz::GPUPipeline    AdaptationPipeline;
-    hz::GPUPipeline    BloomDownsamplePipeline;
-    hz::GPUPipeline    BloomUpsamplePipeline;
-    hz::GPUPipeline    ToneMapPipeline;
-    hz::Format         ColorFormat = {};
+    hz::GPUPipeline             AdaptationPipeline;
+    hz::GPUPipeline             BloomDownsamplePipeline;
+    hz::GPUPipeline             BloomUpsamplePipeline;
+    hz::GPUPipeline             ToneMapPipeline;
+    hz::Format                  ColorFormat = {};
 };

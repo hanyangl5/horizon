@@ -1,5 +1,4 @@
 #include "Skinning.h"
-#include "Profiler/IProfiler.h"
 #include "Scene/GpuSkinning.h"
 
 // Mirrors the RootConstant0 block of Skinning.slang field for field.
@@ -9,37 +8,35 @@ struct SkinningConstants
     uint32_t PaletteSrv;
 };
 
-SkinningPass::SkinningPass(hz::RenderContext& Context)
+SkinningPass::SkinningPass(hz::RenderContext& Context): RenderPass(Context, "Skinning")
 {
-    Pipeline = Context.CreateComputePipeline({
-        .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "main" } }, .pFileName = "Geometry/Skinning.slang" },
-        .Name = "Renderer.Skinning",
-    });
+    Pipeline = CreateComputePipeline("Renderer.Skinning", "Geometry/Skinning.slang", "main");
     ASSERT(Pipeline.IsValid());
 }
 
-void SkinningPass::Execute(hz::CommandList& Commands, const hz::GpuSkinning& Skinning)
+void SkinningPass::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out)
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("SkinningPass::Execute");
-    if (!Skinning.GetJobCount())
+    Out.Streams = In.Skinning.GetSkinnedVertices();
+    if (!In.FirstView || !In.Skinning.GetJobCount())
     {
         return;
     }
-    const SkinningConstants Constants = { .JobsSrv = Commands.Read(Skinning.GetJobs()),
-                                          .PaletteSrv = Commands.Read(Skinning.GetPalette()) };
-    Commands.BeginGpuTimestamp("Skinning");
-    Commands.SetPipeline(Pipeline);
-    Commands.SetRootConstants(Constants);
-    const hz::Span<hz::GpuSkinnedVertices> Streams = Skinning.GetSkinnedVertices();
-    for (const hz::GpuSkinnedVertices& Vertices : Streams)
+    hz::FrameGraphPass         Pass = FG.AddPass(GetName());
+    const hz::FrameGraphBuffer Jobs = Pass.Read(&In.Skinning.GetJobs());
+    const hz::FrameGraphBuffer Palette = Pass.Read(&In.Skinning.GetPalette());
+    for (const hz::GpuSkinnedVertices& Vertices : Out.Streams)
     {
-        Commands.Write({ &Vertices.Positions, &Vertices.Normals, &Vertices.Texcoords });
+        Pass.Write(FG.Import(Vertices.Positions));
+        Pass.Write(FG.Import(Vertices.Normals));
+        Pass.Write(FG.Import(Vertices.Texcoords));
     }
-    Commands.Dispatch((Skinning.GetMaxVertexCount() + 63) / 64, Skinning.GetJobCount(), 1);
-    // Draws and BLAS builds access these streams indirectly through the GPU scene.
-    for (const hz::GpuSkinnedVertices& Vertices : Streams)
-    {
-        Commands.Read({ &Vertices.Positions, &Vertices.Normals, &Vertices.Texcoords });
-    }
-    Commands.EndGpuTimestamp();
+    Pass.Execute(
+        [this, Jobs, Palette, GroupsX = (In.Skinning.GetMaxVertexCount() + 63) / 64,
+         JobCount = In.Skinning.GetJobCount()](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const SkinningConstants Params = { .JobsSrv = Resources.GetSrv(Jobs), .PaletteSrv = Resources.GetSrv(Palette) };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(GroupsX, JobCount);
+        });
 }

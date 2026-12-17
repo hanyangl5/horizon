@@ -16,11 +16,9 @@ struct TemporalAAConstants
     float    PreviousJitterY;
 };
 
-TemporalAA::TemporalAA(hz::RenderContext& Context)
+TemporalAA::TemporalAA(hz::RenderContext& Context): RenderPass(Context, "Temporal AA")
 {
-    Pipeline = Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
-                                                               .pFileName = "PostProcess/TemporalAA.slang" },
-                                               .Name = "Renderer.TemporalAA" });
+    Pipeline = CreateComputePipeline("Renderer.TemporalAA", "PostProcess/TemporalAA.slang");
     ASSERT(Pipeline.IsValid());
 }
 
@@ -35,26 +33,37 @@ TemporalJitter TemporalAA::GetJitter(uint32_t FrameIndex, uint32_t Width, uint32
     return { .X = Sample[0] / Width, .Y = Sample[1] / Height };
 }
 
-void TemporalAA::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::GPUSampler& Sampler, const TemporalAAInputs& Inputs,
-                         const hz::GPUTexture& Output, TemporalJitter Jitter, TemporalJitter PreviousJitter) const
+void TemporalAA::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out) const
 {
-    const TemporalAAConstants Constants = {
-        .CurrentSrv = Commands.Read(Inputs.Color),
-        .OpaqueSrv = Commands.Read(Inputs.Opaque),
-        .DepthSrv = Commands.Read(Inputs.Depth),
-        .MotionSrv = Commands.Read(Inputs.Motion),
-        .FrameDataSrv = Commands.Read(Frame),
-        .HistorySrv = Commands.Read(Inputs.History),
-        .OutputUav = Commands.Write(Output),
-        .LinearSampler = Sampler.GetIndex(),
-        .JitterX = Jitter.X,
-        .JitterY = Jitter.Y,
-        .PreviousJitterX = PreviousJitter.X,
-        .PreviousJitterY = PreviousJitter.Y,
-    };
-    Commands.BeginGpuTimestamp("Temporal AA");
-    Commands.SetPipeline(Pipeline);
-    Commands.SetRootConstants(Constants);
-    Commands.Dispatch((Output.GetWidth() + 7) / 8, (Output.GetHeight() + 7) / 8, 1);
-    Commands.EndGpuTimestamp();
+    Out.Color = FG.CreateHistory({ .Name = "Renderer.TAA.History", .Format = HistoryFormat });
+    hz::FrameGraphPass          Pass = FG.AddPass(GetName());
+    const hz::FrameGraphTexture Previous = FG.Previous(Out.Color);
+    Pass.Read(In.Color);
+    Pass.Read(In.Opaque);
+    Pass.Read(In.Depth);
+    Pass.Read(In.Motion);
+    Pass.Read(In.Frame.Buffer);
+    Pass.Read(Previous);
+    Pass.Write(Out.Color);
+    Pass.Execute(
+        [this, In, Out, Previous, Groups = FG.GetDispatchGroups(Out.Color, 8, 8)](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const TemporalAAConstants Params = {
+                .CurrentSrv = Resources.GetSrv(In.Color),
+                .OpaqueSrv = Resources.GetSrv(In.Opaque),
+                .DepthSrv = Resources.GetSrv(In.Depth),
+                .MotionSrv = Resources.GetSrv(In.Motion),
+                .FrameDataSrv = In.Frame.Index,
+                .HistorySrv = Resources.GetSrv(Previous),
+                .OutputUav = Resources.GetUav(Out.Color),
+                .LinearSampler = In.Sampler.GetIndex(),
+                .JitterX = In.Jitter.X,
+                .JitterY = In.Jitter.Y,
+                .PreviousJitterX = In.PreviousJitter.X,
+                .PreviousJitterY = In.PreviousJitter.Y,
+            };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(Groups.X, Groups.Y);
+        });
 }

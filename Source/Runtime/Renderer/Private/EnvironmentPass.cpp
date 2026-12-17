@@ -1,12 +1,11 @@
 // Adapted from Cookbook Renderer/src/scene/Skybox.h; see ../Cookbook-LICENSE.txt.
 #include "EnvironmentPass.h"
-#include "Profiler/IProfiler.h"
 
 #include "Core/ILog.h"
 #include "Core/IToolFileSystem.h"
 #include <ThirdParty/tinyimageformat/tinyimageformat_query.h>
 
-EnvironmentPass::EnvironmentPass(hz::RenderContext& Context, hz::Format ColorFormat, hz::Format DepthFormat): Context(Context)
+EnvironmentPass::EnvironmentPass(hz::RenderContext& Context, hz::Format ColorFormat, hz::Format DepthFormat): RenderPass(Context, "Skybox")
 {
     Pipeline = Context.CreateGraphicsPipeline({
         .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
@@ -78,27 +77,37 @@ struct SkyboxConstants
 };
 static_assert(sizeof(SkyboxConstants) == 12 * sizeof(uint32_t));
 
-void EnvironmentPass::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const hz::GPUTexture& Color, const hz::GPUTexture& Depth,
-                              float Intensity, const Vector4& Tint, const hz::GPUTexture& Sky, float2 Rotation) const
+void EnvironmentPass::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out) const
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("EnvironmentPass::execute");
-    ASSERT(IsValid());
-
-    const SkyboxConstants Constants = { .FrameDataSrv = Commands.Read(Frame),
-                                        .EnvironmentSrv = Commands.Read(Sky),
-                                        .EnvironmentSampler = Sampler.GetIndex(),
-                                        .Intensity = Intensity,
-                                        .Tint = Tint,
-                                        .Rotation = Rotation };
-    Commands.BeginGpuTimestamp("Skybox");
-    Commands.BeginRendering(
-        { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } },
-          .depthAttachment = { .pTexture = &Depth, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } });
-    Commands.SetViewport(0, 0, (float)Color.GetWidth(), (float)Color.GetHeight());
-    Commands.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
-    Commands.SetPipeline(Pipeline);
-    Commands.SetRootConstants(Constants);
-    Commands.Draw(36);
-    Commands.EndRendering();
-    Commands.EndGpuTimestamp();
+    Out.Color = In.Color;
+    hz::FrameGraphPass Pass = FG.AddPass(GetName());
+    Pass.Modify(Out.Color, RESOURCE_STATE_RENDER_TARGET);
+    Pass.Read(In.Depth, RESOURCE_STATE_DEPTH_READ);
+    Pass.Read(In.Frame.Buffer);
+    const hz::FrameGraphTexture Sky = Pass.Read(&In.Sky);
+    Pass.Execute(
+        [this, In, Sky](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const hz::GPUTexture& Color = *Resources.GetTexture(In.Color);
+            const SkyboxConstants Params = {
+                .FrameDataSrv = In.Frame.Index,
+                .EnvironmentSrv = Resources.GetSrv(Sky),
+                .EnvironmentSampler = Sampler.GetIndex(),
+                .Intensity = In.Intensity,
+                .Tint = In.Tint,
+                .Rotation = In.Rotation,
+            };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.BeginRendering(
+                { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_LOAD, .storeAction = STORE_ACTION_STORE } },
+                  .depthAttachment = { .pTexture = Resources.GetTexture(In.Depth),
+                                       .loadAction = LOAD_ACTION_LOAD,
+                                       .storeAction = STORE_ACTION_STORE,
+                                       .ReadOnly = true } });
+            Cmd.SetViewport(0, 0, float(Color.GetWidth()), float(Color.GetHeight()));
+            Cmd.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
+            Cmd.SetRootConstants(Params);
+            Cmd.Draw(36);
+            Cmd.EndRendering();
+        });
 }

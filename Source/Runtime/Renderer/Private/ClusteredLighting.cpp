@@ -6,12 +6,9 @@
 #include <math.h>
 #include <stdlib.h>
 
-ClusteredLighting::ClusteredLighting(hz::RenderContext& Context)
+ClusteredLighting::ClusteredLighting(hz::RenderContext& Context): RenderPass(Context, "BuildLightTileMasks")
 {
-    Pipeline =
-        Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "BuildLightTileMasks" } },
-                                                        .pFileName = "Lighting/ClusteredLighting.slang" },
-                                        .Name = "Renderer.BuildLightTileMasks" });
+    Pipeline = CreateComputePipeline("Renderer.BuildLightTileMasks", "Lighting/ClusteredLighting.slang", "BuildLightTileMasks");
     ASSERT(Pipeline.IsValid());
 }
 
@@ -130,9 +127,7 @@ bool ClusteredLighting::Prepare(LightingFrameData& Frame, hz::FrameUploadBuffer&
     return true;
 }
 
-void ClusteredLighting::BuildLightTileMasks(hz::CommandList& Commands, const FrameData& Camera, const hz::GPUBuffer& TileLightBitMasks,
-                                            const hz::GPUBuffer& Lights, const hz::GPUBuffer& ActiveLights,
-                                            uint32_t ActiveLocalLightCount) const
+void ClusteredLighting::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out) const
 {
     struct Constants
     {
@@ -140,24 +135,37 @@ void ClusteredLighting::BuildLightTileMasks(hz::CommandList& Commands, const Fra
         uint32_t Width, Height, LightCount, LightIndexOffset;
         uint32_t LightsSrv, ActiveLightsSrv, TileMasksUav, Padding;
     };
-    const Constants Bindings = { .ClipX = Camera.ViewProjection.getRow(0),
-                                 .ClipY = Camera.ViewProjection.getRow(1),
-                                 .ClipW = Camera.ViewProjection.getRow(3),
-                                 .Width = Camera.Width,
-                                 .Height = Camera.Height,
-                                 .LightCount = Indices.Size(),
-                                 .LightIndexOffset = ActiveLocalLightCount,
-                                 .LightsSrv = Commands.Read(Lights),
-                                 .ActiveLightsSrv = Commands.Read(ActiveLights),
-                                 .TileMasksUav = Commands.Write(TileLightBitMasks) };
-    const uint32_t  TilesX = (Camera.Width + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
-    const uint32_t  TilesY = (Camera.Height + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
-    Commands.BeginGpuTimestamp("BuildLightTileMasks");
-    Commands.SetPipeline(Pipeline);
-    Commands.SetRootConstants(Bindings);
+    const FrameData& Camera = In.Camera;
+    Out.TileLightBitMasks = FG.Import(In.TileLightBitMasks);
+    const uint32_t           TilesX = (Camera.Width + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
+    const uint32_t           TilesY = (Camera.Height + LIGHT_TILE_SIZE - 1) / LIGHT_TILE_SIZE;
     // 每个 8×4 线程组覆盖 32 个屏幕 tile；沿 Z 分派灯批次，每个线程为自己的 tile 生成该批灯的掩码。
-
-    Commands.Dispatch((TilesX + LIGHT_MASK_GROUP_SIZE_X - 1) / LIGHT_MASK_GROUP_SIZE_X,
-                      (TilesY + LIGHT_MASK_GROUP_SIZE_Y - 1) / LIGHT_MASK_GROUP_SIZE_Y, LightBatchCount(Indices.Size()));
-    Commands.EndGpuTimestamp();
+    const hz::DispatchGroups Groups = { .X = (TilesX + LIGHT_MASK_GROUP_SIZE_X - 1) / LIGHT_MASK_GROUP_SIZE_X,
+                                        .Y = (TilesY + LIGHT_MASK_GROUP_SIZE_Y - 1) / LIGHT_MASK_GROUP_SIZE_Y,
+                                        .Z = LightBatchCount(Indices.Size()) };
+    hz::FrameGraphPass       Pass = FG.AddPass(GetName());
+    Pass.AsyncCompute();
+    const hz::FrameGraphBuffer Lights = Pass.Read(&In.Lights);
+    const hz::FrameGraphBuffer ActiveLights = Pass.Read(&In.ActiveLights);
+    Pass.Write(Out.TileLightBitMasks);
+    Pass.Execute(
+        [this, Groups, Lights, ActiveLights, Out, &Camera, Count = Indices.Size(),
+         Offset = In.ActiveLocalLightCount](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const Constants Params = {
+                .ClipX = Camera.ViewProjection.getRow(0),
+                .ClipY = Camera.ViewProjection.getRow(1),
+                .ClipW = Camera.ViewProjection.getRow(3),
+                .Width = Camera.Width,
+                .Height = Camera.Height,
+                .LightCount = Count,
+                .LightIndexOffset = Offset,
+                .LightsSrv = Resources.GetSrv(Lights),
+                .ActiveLightsSrv = Resources.GetSrv(ActiveLights),
+                .TileMasksUav = Resources.GetUav(Out.TileLightBitMasks),
+            };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.SetRootConstants(Params);
+            Cmd.Dispatch(Groups.X, Groups.Y, Groups.Z);
+        });
 }

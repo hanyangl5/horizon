@@ -1,13 +1,7 @@
 /* Copyright (c) 2026 Horizon */
 #pragma once
 
-#include "Core/IFileSystem.h"
-#include "Core/ILog.h"
-#include "Core/ISpan.h"
-#include "RHI/IGraphics.h"
-#include "Graphics/RayTracing.h"
-
-#include <stdint.h>
+#include "Graphics/CommandList.h"
 
 namespace slang
 {
@@ -16,145 +10,6 @@ struct IGlobalSession;
 
 namespace hz
 {
-constexpr uint32_t MAX_SHADER_STAGES = 6;
-constexpr uint32_t MAX_RENDER_TARGETS = MAX_RENDER_TARGET_ATTACHMENTS;
-
-struct FrameGraph;
-class CommandList;
-class RenderContext;
-class GPUBuffer;
-class GPUTexture;
-class GPUSampler;
-class GPUShader;
-class GPUPipeline;
-struct SceneResourceAccess;
-
-struct BufferDesc
-{
-    uint64_t            Size = 0;
-    uint32_t            ElementCount = 0;
-    uint32_t            StructStride = 0;
-    const char*         Name = nullptr;
-    const void*         pInitialData = nullptr;
-    uint64_t            initialDataSize = 0;
-    ResourceMemoryUsage usage = RESOURCE_MEMORY_USAGE_UNKNOWN;
-    ResourceState       StartState = RESOURCE_STATE_UNDEFINED;
-    DescriptorType      Descriptors = DESCRIPTOR_TYPE_UNDEFINED;
-    BufferCreationFlags Flags = BUFFER_CREATION_FLAG_NONE;
-};
-
-struct TextureDesc
-{
-    uint32_t             Width = 0;
-    uint32_t             Height = 0;
-    uint32_t             Depth = 1;
-    uint32_t             ArraySize = 1;
-    uint32_t             MipLevels = 1;
-    SampleCount          SampleCount = SAMPLE_COUNT_1;
-    hz::Format           Format = hz::Format::UNDEFINED;
-    ResourceState        StartState = RESOURCE_STATE_UNDEFINED;
-    DescriptorType       Descriptors = DESCRIPTOR_TYPE_UNDEFINED;
-    TextureCreationFlags Flags = TEXTURE_CREATION_FLAG_NONE;
-    bool                 GetRenderTarget = false;
-    const char*          Name = nullptr;
-};
-
-struct SamplerDesc
-{
-    FilterType  MinFilter = FILTER_LINEAR;
-    FilterType  MagFilter = FILTER_LINEAR;
-    MipMapMode  MipMapMode = MIPMAP_MODE_LINEAR;
-    AddressMode AddressU = ADDRESS_MODE_REPEAT;
-    AddressMode AddressV = ADDRESS_MODE_REPEAT;
-    AddressMode AddressW = ADDRESS_MODE_REPEAT;
-    float       MipLodBias = 0.0f;
-    bool        SetLodRange = false;
-    float       MinLod = 0.0f;
-    float       MaxLod = 0.0f;
-    float       MaxAnisotropy = 0.0f;
-    CompareMode CompareFunc = CMP_NEVER;
-};
-
-struct ShaderStageDesc
-{
-    ShaderStage stage = SHADER_STAGE_NONE;
-    const void* pSource = nullptr;
-    uint32_t    sourceSize = 0;
-    const char* pEntryPoint = "main";
-    const char* Name = nullptr;
-};
-
-enum class ShaderLanguage
-{
-    Auto,
-    HLSL,
-    Slang,
-    DXIL,
-};
-
-struct ShaderDesc
-{
-    hz::Span<ShaderStageDesc> stages = {};
-    ResourceDirectory         sourceDirectory = DirectoryShaderSources;
-    const char*               pFileName = nullptr;
-    ShaderLanguage            language = ShaderLanguage::Auto;
-};
-
-struct ColorTargetDesc
-{
-    Format        Format = Format::UNDEFINED;
-    BlendConstant srcFactor = BC_ONE;
-    BlendConstant dstFactor = BC_ZERO;
-    BlendConstant srcAlphaFactor = BC_ONE;
-    BlendConstant dstAlphaFactor = BC_ZERO;
-    BlendMode     blendMode = BM_ADD;
-    BlendMode     blendAlphaMode = BM_ADD;
-    ColorMask     colorWriteMask = COLOR_MASK_ALL;
-};
-
-struct GraphicsPipelineDesc
-{
-    ShaderDesc            shaderDesc = {};
-    VertexLayout          vertexLayout = {};
-    RasterizerStateDesc   rasterizer = { .cullMode = CULL_MODE_NONE, .fillMode = FILL_MODE_SOLID, .frontFace = FRONT_FACE_CCW };
-    DepthStateDesc        Depth = { .depthTest = false, .depthWrite = false, .depthFunc = CMP_ALWAYS };
-    Span<ColorTargetDesc> colorTargets = {};
-    bool                  alphaToCoverage = false;
-    hz::Format            depthStencilFormat = hz::Format::UNDEFINED;
-    PrimitiveTopology     topology = PRIMITIVE_TOPO_TRI_LIST;
-    SampleCount           SampleCount = SAMPLE_COUNT_1;
-    uint32_t              IndirectConstantCount = 0; // RootConstant0 values preceding each indirect DRAW.
-    const char*           Name = nullptr;
-};
-
-struct ComputePipelineDesc
-{
-    ShaderDesc  shaderDesc = {};
-    const char* Name = nullptr;
-};
-
-struct ColorAttachment
-{
-    const GPUTexture* pTexture;
-    LoadActionType    loadAction;
-    StoreActionType   storeAction;
-    ClearValue        ClearValue;
-};
-
-struct DepthAttachment
-{
-    const GPUTexture* pTexture;
-    LoadActionType    loadAction;
-    StoreActionType   storeAction;
-    ClearValue        ClearValue;
-};
-
-struct RenderPassDesc
-{
-    Span<ColorAttachment> colorAttachments = {};
-    DepthAttachment       depthAttachment = {};
-};
-
 enum OutputMode : uint32_t
 {
     OUTPUT_MODE_SDR = 0,
@@ -180,248 +35,6 @@ struct ContextDesc
     bool         enablePipelineCache = false;
 };
 
-class GPUBuffer
-{
-public:
-    GPUBuffer() = default;
-    ~GPUBuffer();
-    GPUBuffer(GPUBuffer&&) noexcept;
-    GPUBuffer& operator=(GPUBuffer&&) noexcept;
-    GPUBuffer(const GPUBuffer&) = delete;
-    GPUBuffer& operator=(const GPUBuffer&) = delete;
-    bool       IsValid() const { return pBuffer != nullptr; }
-    Buffer*    Get() const { return pBuffer; }
-    uint64_t   GetSize() const { return Size; }
-    uint32_t   GetSrvIndex() const { return getBufferSrvIndex(pBuffer); }
-    uint32_t   GetUavIndex() const { return getBufferUavIndex(pBuffer); }
-    uint32_t   GetCbvIndex() const { return getBufferCbvIndex(pBuffer); }
-
-private:
-    GPUBuffer(RenderContext*, Buffer*, uint64_t, ResourceMemoryUsage, DescriptorType, ResourceState);
-    void                  Destroy();
-    RenderContext*        pContext = nullptr;
-    Buffer*               pBuffer = nullptr;
-    uint64_t              Size = 0;
-    ResourceMemoryUsage   usage = RESOURCE_MEMORY_USAGE_UNKNOWN;
-    DescriptorType        Descriptors = DESCRIPTOR_TYPE_UNDEFINED;
-    mutable ResourceState state = RESOURCE_STATE_UNDEFINED;
-    friend struct SceneResourceAccess;
-    friend class CommandList;
-    friend class RenderContext;
-};
-
-struct BufferSrv
-{
-    const GPUBuffer* Buffer = nullptr;
-    uint32_t         Index = UINT32_MAX;
-    bool             IsValid() const { return Buffer && Index != UINT32_MAX; }
-};
-
-class GPUTexture
-{
-public:
-    GPUTexture() = default;
-    ~GPUTexture();
-    GPUTexture(GPUTexture&&) noexcept;
-    GPUTexture& operator=(GPUTexture&&) noexcept;
-    GPUTexture(const GPUTexture&) = delete;
-    GPUTexture&   operator=(const GPUTexture&) = delete;
-    bool          IsValid() const { return pTexture != nullptr; }
-    Texture*      Get() const { return pTexture; }
-    uint32_t      GetSrvIndex() const { return getTextureSrvIndex(pTexture); }
-    uint32_t      GetUavIndex(uint32_t mip = 0) const { return getTextureUavIndex(pTexture, mip); }
-    RenderTarget* GetRenderTarget() const { return pRenderTarget; }
-    uint32_t      GetWidth() const;
-    uint32_t      GetHeight() const;
-    uint32_t      GetArraySize() const;
-    bool          IsCube() const;
-    uint32_t      GetMipLevels() const;
-    Format        GetFormat() const;
-
-private:
-    GPUTexture(RenderContext*, Texture*, RenderTarget*, ResourceState, bool owned = true);
-    void                  Destroy();
-    RenderContext*        pContext = nullptr;
-    Texture*              pTexture = nullptr;
-    RenderTarget*         pRenderTarget = nullptr;
-    mutable ResourceState state = RESOURCE_STATE_UNDEFINED;
-    bool                  owned = false;
-    friend struct SceneResourceAccess;
-    friend class CommandList;
-    friend class RenderContext;
-};
-
-class GPUSampler
-{
-public:
-    GPUSampler() = default;
-    ~GPUSampler();
-    GPUSampler(GPUSampler&&) noexcept;
-    GPUSampler& operator=(GPUSampler&&) noexcept;
-    GPUSampler(const GPUSampler&) = delete;
-    GPUSampler& operator=(const GPUSampler&) = delete;
-    bool        IsValid() const { return pSampler != nullptr; }
-    Sampler*    Get() const { return pSampler; }
-    uint32_t    GetIndex() const { return getSamplerIndex(pSampler); }
-
-private:
-    GPUSampler(RenderContext*, Sampler*);
-    void           Destroy();
-    RenderContext* pContext = nullptr;
-    Sampler*       pSampler = nullptr;
-    friend class CommandList;
-    friend class RenderContext;
-};
-
-class GPUShader
-{
-public:
-    GPUShader() = default;
-    ~GPUShader();
-    GPUShader(GPUShader&&) noexcept;
-    GPUShader& operator=(GPUShader&&) noexcept;
-    GPUShader(const GPUShader&) = delete;
-    GPUShader& operator=(const GPUShader&) = delete;
-    bool       IsValid() const { return pShader != nullptr; }
-    Shader*    Get() const { return pShader; }
-
-private:
-    GPUShader(RenderContext*, Shader*);
-    void           Destroy();
-    RenderContext* pContext = nullptr;
-    Shader*        pShader = nullptr;
-    friend class CommandList;
-    friend class RenderContext;
-};
-
-class GPUPipeline
-{
-public:
-    GPUPipeline() = default;
-    ~GPUPipeline();
-    GPUPipeline(GPUPipeline&&) noexcept;
-    GPUPipeline& operator=(GPUPipeline&&) noexcept;
-    GPUPipeline(const GPUPipeline&) = delete;
-    GPUPipeline& operator=(const GPUPipeline&) = delete;
-    bool         IsValid() const { return pPipeline != nullptr; }
-    Pipeline*    Get() const { return pPipeline; }
-
-private:
-    GPUPipeline(RenderContext*, Pipeline*, RootSignature*, GPUShader&&, CommandSignature* = nullptr);
-    void              Destroy();
-    RenderContext* pContext = nullptr;
-    Pipeline*      pPipeline = nullptr;
-    RootSignature* pRootSignature = nullptr;
-    CommandSignature* pDrawIndirectSignature = nullptr;
-    GPUShader      shader;
-    friend class CommandList;
-    friend class RenderContext;
-};
-
-struct BufferCopyRegion
-{
-    uint64_t srcOffset = 0;
-    uint64_t dstOffset = 0;
-    uint64_t Size = 0;
-};
-
-class CommandList
-{
-public:
-    ~CommandList();
-
-    // Queue transitions for the next GPU command and return the descriptor used by the shader.
-    uint32_t Read(const GPUTexture* Texture);
-    uint32_t Read(const GPUTexture& Texture) { return Read(&Texture); }
-    uint32_t Read(const GPUBuffer* Buffer);
-    uint32_t Read(const GPUBuffer& Buffer) { return Read(&Buffer); }
-    uint32_t Read(BufferSrv View);
-    // Acceleration structure builds issue their own barrier before shader reads.
-    uint32_t Read(const GPUAccelerationStructure& Structure) { return Structure.GetSrvIndex(); }
-    uint32_t Write(const GPUTexture* Texture);
-    uint32_t Write(const GPUTexture& Texture) { return Write(&Texture); }
-    uint32_t Write(const GPUBuffer& Buffer);
-    void     Read(Span<const GPUBuffer*> Buffers);
-    void     Read(Span<const GPUTexture*> Textures);
-    void     Write(Span<const GPUBuffer*> Buffers);
-    void     Write(Span<const GPUTexture*> Textures);
-    void     Indirect(const GPUBuffer& Buffer);
-
-    void BeginRendering(const RenderPassDesc&);
-    void EndRendering();
-    void SetPipeline(const GPUPipeline&);
-    void SetPipeline(const GPURayTracingPipeline&);
-    void BuildAccelerationStructure(GPUAccelerationStructure&, Span<AccelerationStructureInstance> instances = {}, bool Update = false);
-    void UpdateAccelerationStructure(GPUAccelerationStructure&);
-    void TraceRays(const GPURayTracingPipeline&, uint32_t Width, uint32_t Height, uint32_t Depth = 1);
-    void SetVertexBuffer(uint32_t bindingIndex, const GPUBuffer&, uint64_t offset, uint32_t stride);
-    void SetIndexBuffer(const GPUBuffer&, uint64_t offset, IndexType);
-    void SetViewport(float x, float y, float Width, float Height, float minDepth = 0.0f, float maxDepth = 1.0f);
-    void SetScissor(uint32_t x, uint32_t y, uint32_t Width, uint32_t Height);
-    void SetRootConstant(Span<const uint32_t> values, uint32_t offsetIn32BitValues = 0);
-    // Typed block form. T must mirror the shader constant block field for field, in declaration order.
-    template<typename T>
-    void SetRootConstants(const T& values, uint32_t offsetIn32BitValues = 0)
-    {
-        static_assert(sizeof(T) % sizeof(uint32_t) == 0, "Root constants are uploaded as 32-bit words");
-        SetRootConstant({ (const uint32_t*)&values, (uint32_t)(sizeof(T) / sizeof(uint32_t)) }, offsetIn32BitValues);
-    }
-
-    void Draw(uint32_t vertexCount, uint32_t firstVertex = 0);
-    void DrawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, uint32_t firstVertex = 0);
-    void DrawIndirect(const GPUBuffer& Buffer, uint64_t Offset, uint32_t MaxDrawCount, const GPUBuffer* CountBuffer = nullptr,
-                      uint64_t CountOffset = 0);
-    void DrawIndexedIndirect(const GPUBuffer& buffer, uint64_t offset, uint32_t drawCount);
-    void Dispatch(uint32_t groupCountX, uint32_t groupCountY = 1, uint32_t groupCountZ = 1);
-    void DispatchIndirect(const GPUBuffer& buffer, uint64_t offset);
-
-    void BeginGpuTimestamp(const char* name);
-    void EndGpuTimestamp();
-
-    void CopyBuffer(const GPUBuffer& dst, uint64_t dstOffset, const GPUBuffer& src, uint64_t srcOffset, uint64_t Size);
-    // Transitions both buffers once for all regions.
-    void CopyBufferRegions(const GPUBuffer& dst, const GPUBuffer& src, Span<BufferCopyRegion> regions);
-    void FillBuffer(const GPUBuffer& dst, uint64_t dstOffset, uint32_t value, uint64_t Size);
-    void UpdateBuffer(const GPUBuffer& dst, uint64_t dstOffset, const void* Data, uint64_t Size);
-
-    void CopyTexture(const GPUTexture& dst, const GPUTexture& src);
-
-    void PushDebugGroupLabel(const char* label, uint32_t colorRGBA) const;
-    void InsertDebugEventLabel(const char* label, uint32_t colorRGBA) const;
-    void PopDebugGroupLabel() const;
-
-private:
-    CommandList() = default;
-    CommandList(const CommandList&) = delete;
-    CommandList& operator=(const CommandList&) = delete;
-    void         Reset(Cmd*, uint64_t gpuProfilerToken);
-    void         Clear();
-    void         BeginGpuFrameProfile();
-    void         EndGpuFrameProfile();
-    void         AddBufferBarriers(Span<const GPUBuffer*> buffers, bool storage);
-    void         AddTextureBarrier(const GPUTexture& Texture, ResourceState State);
-    void         FlushBarriers();
-    Buffer*      CreateUploadBuffer(uint64_t Size);
-    void         Barrier(uint32_t bufferCount, BufferBarrier*, uint32_t textureCount, TextureBarrier*, uint32_t renderTargetCount,
-                         RenderTargetBarrier*);
-    friend void  ExecuteFrameGraph(FrameGraph*, CommandList&, void*);
-
-    Cmd*                 pCmd = nullptr;
-    RenderContext*       pContext = nullptr;
-    RootSignature*       pCurrentRootSignature = nullptr;
-    CommandSignature*    pCurrentDrawIndirectSignature = nullptr;
-    uint64_t             gpuProfilerToken = UINT64_MAX;
-    Buffer*              pVertexBuffers[MAX_VERTEX_BINDINGS] = {};
-    uint32_t             vertexStrides[MAX_VERTEX_BINDINGS] = {};
-    uint64_t             vertexOffsets[MAX_VERTEX_BINDINGS] = {};
-    uint32_t             vertexBufferCount = 0;
-    uint32_t             commandIndex = UINT32_MAX;
-    BufferBarrier*       bufferBarriers = nullptr;
-    TextureBarrier*      textureBarriers = nullptr;
-    RenderTargetBarrier* renderTargetBarriers = nullptr;
-    friend class RenderContext;
-};
-
 struct SubmitHandle
 {
     uint64_t id = 0;
@@ -445,6 +58,9 @@ public:
     bool                  Resize(uint32_t Width, uint32_t Height);
     bool                  SetVSync(bool enabled);
     CommandList&          AcquireCommandList();
+    // A successful fork records on a compute worker until EndAsyncCompute. Otherwise record on Graphics.
+    bool                  BeginAsyncCompute(CommandList& Graphics, void (*Record)(CommandList&, const void*), const void* Data);
+    void                  EndAsyncCompute(CommandList& Graphics);
     SubmitHandle          Submit(CommandList&, const GPUTexture* pPresent = nullptr);
     void                  Wait(SubmitHandle);
     bool                  IsComplete(SubmitHandle) const;
@@ -461,8 +77,12 @@ public:
     bool                     SupportsRayTracing() const;
     GPUAccelerationStructure CreateAccelerationStructure(const AccelerationStructureDesc&);
     GPURayTracingPipeline    CreateRayTracingPipeline(const RayTracingPipelineDesc&);
-    GPUBuffer                CreateBuffer(const BufferDesc&);
-    GPUTexture               CreateTexture(const TextureDesc&);
+    ResourceSizeAlign        GetAllocationInfo(const BufferDesc&) const;
+    ResourceSizeAlign        GetAllocationInfo(const TextureDesc&) const;
+    ResourceHeap*            CreateHeap(const ResourceHeapDesc&);
+    void                     DeferRelease(ResourceHeap* Heap);
+    GPUBuffer                CreateBuffer(const BufferDesc&, ResourcePlacement* Placement = nullptr);
+    GPUTexture               CreateTexture(const TextureDesc&, ResourcePlacement* Placement = nullptr);
     // Pooled per-frame target, or null when every matching slot is still in use. The pool keeps the
     // Handle alive between frames, so its resource state survives; ReleaseTransient parks it again.
     GPUTexture*              AcquireTransient(const TextureDesc&);
@@ -492,7 +112,8 @@ private:
         Shader,
         Pipeline,
         AccelerationStructure,
-        RayTracingPipeline
+        RayTracingPipeline,
+        Heap
     };
     struct DeferredResource
     {
@@ -509,14 +130,12 @@ private:
 
     struct CommandResources
     {
-        ~CommandResources();
-
         CmdPool*    pCmdPool = nullptr;
         Cmd*        pCmd = nullptr;
         Fence*      pFence = nullptr;
         Semaphore*  pSemaphore = nullptr;
         CommandList commands = {};
-        Buffer**    transientBuffers = nullptr;
+        AsyncComputeBatch* Async = nullptr;
         uint64_t    submitId = 0;
     };
 
@@ -534,6 +153,10 @@ private:
     bool     CreateSwapChain();
     void     DestroySwapChain();
     void     DestroyDevice(bool waitForGpu);
+    void     SubmitAsync(CommandResources& Resources, QueueSubmitDesc& SubmitDesc);
+    void     DestroyAsync();
+    Queue*   ComputeQueue = nullptr;
+    void*    ComputeWorker = nullptr;
     void     Cleanup();
     void     CollectDeferredResources();
     uint64_t GetPendingUseId() const;
@@ -541,7 +164,7 @@ private:
     Shader*  CreateSlangShader(const ShaderSrcDesc&);
     bool     InitPipelineCache();
 
-    Raytracing*    pRaytracing = nullptr;
+    CommandList::DeviceObjects CommandObjects;
     PipelineCache* pPipelineCache = nullptr;
 
     ContextDesc               desc = {};
@@ -552,9 +175,6 @@ private:
     Renderer*                 pRenderer = nullptr;
     Queue*                    pGraphicsQueue = nullptr;
     SwapChain*                pSwapChain = nullptr;
-    CommandSignature*         pDrawIndirectSignature = nullptr;
-    CommandSignature*         pDrawIndexedIndirectSignature = nullptr;
-    CommandSignature*         pDispatchIndirectSignature = nullptr;
     // TODO: Use a dynamic array for command resources to support more than 32 command lists if needed
     static constexpr uint32_t maxCommandLists = 16;
     CommandResources          commandResources[maxCommandLists] = {};
@@ -583,7 +203,6 @@ private:
     friend class GPUPipeline;
     friend class GPUAccelerationStructure;
     friend class GPURayTracingPipeline;
-    friend class CommandList;
     friend class AccelerationStructureData;
 };
 

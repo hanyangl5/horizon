@@ -1101,7 +1101,7 @@ static void AddRtv(Renderer* pRenderer, DescriptorHeap* pOptionalHeap, ID3D12Res
 }
 
 static void AddDsv(Renderer* pRenderer, DescriptorHeap* pOptionalHeap, ID3D12Resource* pResource, DXGI_FORMAT Format, uint32_t mipSlice,
-                   uint32_t arraySlice, DxDescriptorID* pInOutId)
+                   uint32_t arraySlice, DxDescriptorID* pInOutId, D3D12_DSV_FLAGS Flags = D3D12_DSV_FLAG_NONE)
 {
     DescriptorHeap* heap = pOptionalHeap ? pOptionalHeap : pRenderer->dx.pCPUDescriptorHeaps[D3D12_DESCRIPTOR_HEAP_TYPE_DSV];
     if (D3D12_DESCRIPTOR_ID_NONE == *pInOutId)
@@ -1114,6 +1114,7 @@ static void AddDsv(Renderer* pRenderer, DescriptorHeap* pOptionalHeap, ID3D12Res
     D3D12_RESOURCE_DIMENSION      Type = desc.Dimension;
 
     dsvDesc.Format = Format;
+    dsvDesc.Flags = Flags;
 
     switch (Type)
     {
@@ -4557,14 +4558,21 @@ void d3d12_addRenderTarget(Renderer* pRenderer, const RenderTargetDesc* pDesc, R
     {
         handleCount *= desc.DepthOrArraySize;
     }
-    handleCount += 1;
+    handleCount += isDepth ? 2u : 1u;
 
     DescriptorHeap* pHeap = isDepth ? pRenderer->dx.pCPUDescriptorHeaps[D3D12_DESCRIPTOR_HEAP_TYPE_DSV]
                                     : pRenderer->dx.pCPUDescriptorHeaps[D3D12_DESCRIPTOR_HEAP_TYPE_RTV];
     pRenderTarget->dx.Descriptors = consume_descriptor_handles(pHeap, handleCount);
 
     if (isDepth)
+    {
         AddDsv(pRenderer, NULL, pRenderTarget->pTexture->dx.pResource, dxFormat, 0, (uint32_t)-1, &pRenderTarget->dx.Descriptors);
+        pRenderTarget->dx.ReadOnlyDsv = pRenderTarget->dx.Descriptors + handleCount - 1;
+        const D3D12_DSV_FLAGS Flags = TinyImageFormat_HasStencil((TinyImageFormat)pDesc->Format)
+                                          ? D3D12_DSV_FLAGS(D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL)
+                                          : D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+        AddDsv(pRenderer, NULL, pRenderTarget->pTexture->dx.pResource, dxFormat, 0, (uint32_t)-1, &pRenderTarget->dx.ReadOnlyDsv, Flags);
+    }
     else
         AddRtv(pRenderer, NULL, pRenderTarget->pTexture->dx.pResource, dxFormat, 0, (uint32_t)-1, &pRenderTarget->dx.Descriptors);
 
@@ -4621,7 +4629,7 @@ void d3d12_removeRenderTarget(Renderer* pRenderer, RenderTarget* pRenderTarget)
     {
         handleCount *= depthOrArraySize;
     }
-    handleCount += 1;
+    handleCount += isDepth ? 2u : 1u;
 
     !isDepth ? return_descriptor_handles(pRenderer->dx.pCPUDescriptorHeaps[D3D12_DESCRIPTOR_HEAP_TYPE_RTV], pRenderTarget->dx.Descriptors,
                                          handleCount)
@@ -5949,7 +5957,7 @@ void d3d12_cmdBindRenderTargets(Cmd* pCmd, const BindRenderTargetsDesc* pDesc)
         if (!desc->useMipSlice && !desc->useArraySlice)
         {
             dsv = descriptor_id_to_cpu_handle(pCmd->pRenderer->dx.pCPUDescriptorHeaps[D3D12_DESCRIPTOR_HEAP_TYPE_DSV],
-                                              desc->pDepthStencil->dx.Descriptors);
+                                              desc->ReadOnly ? desc->pDepthStencil->dx.ReadOnlyDsv : desc->pDepthStencil->dx.Descriptors);
         }
         else
         {
@@ -6178,6 +6186,15 @@ void d3d12_cmdDispatch(Cmd* pCmd, uint32_t groupCountX, uint32_t groupCountY, ui
 // {
 
 // }
+
+void d3d12_cmdActivateAlias(Cmd* CmdValue, Buffer* BufferValue, Texture* TextureValue)
+{
+    ASSERT((BufferValue != nullptr) != (TextureValue != nullptr));
+    D3D12_RESOURCE_BARRIER Barrier = {};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    Barrier.Aliasing.pResourceAfter = BufferValue ? BufferValue->dx.pResource : TextureValue->dx.pResource;
+    CmdValue->dx.pCmdList->ResourceBarrier(1, &Barrier);
+}
 
 void d3d12_cmdResourceBarrier(Cmd* pCmd, uint32_t numBufferBarriers, BufferBarrier* pBufferBarriers, uint32_t numTextureBarriers,
                               TextureBarrier* pTextureBarriers, uint32_t numRtBarriers, RenderTargetBarrier* pRtBarriers)

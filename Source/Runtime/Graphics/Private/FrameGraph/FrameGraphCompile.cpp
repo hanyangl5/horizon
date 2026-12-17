@@ -30,334 +30,269 @@ BufferDesc FrameGraphBufferDesc::Resolve(uint32_t Width, uint32_t Height) const
     return Desc;
 }
 
-static bool IsWrite(FrameGraphAccess Access) { return Access == FrameGraphAccessWrite || Access == FrameGraphAccessModify; }
-
-static TextureDesc ResolveTexture(const FrameGraph& Graph, const FrameGraphTextureDesc& Desc)
+// Link each read to a specific logical version. A full overwrite never consumes its predecessor.
+static void LinkVersions(FrameGraphData& Graph)
 {
-    TextureDesc Resolved = Desc.Texture;
-    if (!Resolved.Width || !Resolved.Height)
+    for (GraphResource& Resource : Graph.Resources)
     {
-        Resolved.Width = Graph.Width >> Desc.SizeShift;
-        Resolved.Height = Graph.Height >> Desc.SizeShift;
-        Resolved.Width = Resolved.Width ? Resolved.Width : 1;
-        Resolved.Height = Resolved.Height ? Resolved.Height : 1;
+        Resource.Version = 0;
+        Resource.Writer = nullptr;
+        Resource.FirstUse = UINT32_MAX;
+        Resource.LastUse = 0;
+        Resource.LastAccess = nullptr;
     }
-    return Resolved;
-}
-
-// Marks the live passes, walking backwards from the outputs. A Write fully replaces a resource, so it satisfies every later
-// read and the passes that wrote it before become unneeded; Modify and the reads keep earlier writers alive.
-static void CullPasses(FrameGraph& Graph)
-{
-    Graph.TextureNeeded.Resize(Graph.Textures.Size());
-    Graph.BufferNeeded.Resize(Graph.Buffers.Size());
-    for (uint32_t I = 0; I < Graph.Textures.Size(); ++I)
+    for (FrameGraphPassEntry* Pass : Graph.Passes)
     {
-        Graph.TextureNeeded[I] = Graph.Textures[I].Output;
+        Pass->Live = Pass->SideEffect;
+        Pass->Barriers = nullptr;
+        for (GraphUse* Use = Pass->Uses; Use; Use = Use->Next)
+        {
+            GraphResource& Resource = Graph.Resources[Use->Index];
+            Use->PassIndex = Pass->Index;
+            Use->Producer = Use->Access == GraphAccess::Write ? nullptr : Resource.Writer;
+            Use->Version = Resource.Version;
+        }
+        for (GraphUse* Use = Pass->Uses; Use; Use = Use->Next)
+        {
+            if (Use->Access != GraphAccess::Read)
+            {
+                GraphResource& Resource = Graph.Resources[Use->Index];
+                if (Resource.Writer != Pass)
+                {
+                    ++Resource.Version;
+                    Resource.Writer = Pass;
+                }
+                Use->Version = Resource.Version;
+            }
+        }
     }
-    for (uint32_t I = 0; I < Graph.Buffers.Size(); ++I)
+    for (const GraphResource& Resource : Graph.Resources)
     {
-        Graph.BufferNeeded[I] = Graph.Buffers[I].Output;
-    }
-    for (uint32_t Index = Graph.Passes.Size(); Index > 0; --Index)
-    {
-        FrameGraphPassEntry& Pass = Graph.Passes[Index - 1];
-        Pass.Live = false;
-        if (!Pass.Desc.Enabled)
+        if (Resource.Output && Resource.Writer)
         {
-            continue;
-        }
-        bool Live = Pass.Desc.SideEffects;
-        for (uint32_t I = 0; I < Pass.TextureUseCount && !Live; ++I)
-        {
-            const FrameGraphTextureUse& Use = Graph.TextureUses[Pass.FirstTextureUse + I];
-            Live = IsWrite(Use.Access) && Graph.TextureNeeded[Use.Texture.Index];
-        }
-        for (uint32_t I = 0; I < Pass.BufferUseCount && !Live; ++I)
-        {
-            const FrameGraphBufferUse& Use = Graph.BufferUses[Pass.FirstBufferUse + I];
-            Live = IsWrite(Use.Access) && Graph.BufferNeeded[Use.Buffer.Index];
-        }
-        if (!Live)
-        {
-            continue;
-        }
-        Pass.Live = true;
-        // Writes first, so a pass that writes and reads the same resource still needs an earlier writer.
-        for (uint32_t I = 0; I < Pass.TextureUseCount; ++I)
-        {
-            const FrameGraphTextureUse& Use = Graph.TextureUses[Pass.FirstTextureUse + I];
-            if (Use.Access == FrameGraphAccessWrite)
-            {
-                Graph.TextureNeeded[Use.Texture.Index] = false;
-            }
-        }
-        for (uint32_t I = 0; I < Pass.BufferUseCount; ++I)
-        {
-            const FrameGraphBufferUse& Use = Graph.BufferUses[Pass.FirstBufferUse + I];
-            if (Use.Access == FrameGraphAccessWrite)
-            {
-                Graph.BufferNeeded[Use.Buffer.Index] = false;
-            }
-        }
-        for (uint32_t I = 0; I < Pass.TextureUseCount; ++I)
-        {
-            const FrameGraphTextureUse& Use = Graph.TextureUses[Pass.FirstTextureUse + I];
-            if (Use.Access != FrameGraphAccessWrite && Use.Access != FrameGraphAccessReadHistory)
-            {
-                Graph.TextureNeeded[Use.Texture.Index] = true;
-            }
-        }
-        for (uint32_t I = 0; I < Pass.BufferUseCount; ++I)
-        {
-            const FrameGraphBufferUse& Use = Graph.BufferUses[Pass.FirstBufferUse + I];
-            if (Use.Access != FrameGraphAccessWrite && Use.Access != FrameGraphAccessReadHistory)
-            {
-                Graph.BufferNeeded[Use.Buffer.Index] = true;
-            }
+            Resource.Writer->Live = true;
         }
     }
 }
 
-// Walks the live passes forward: every required read needs an earlier live writer or an import, and a transient texture's
-// first access must write it, since a shared texture holds another resource's contents on entry.
-static bool ValidateUses(FrameGraph& Graph)
+static bool CullPasses(FrameGraphData& Graph)
 {
-    for (FrameGraphTextureEntry& Entry : Graph.Textures)
+    for (uint32_t I = Graph.Passes.Size(); I > 0; --I)
     {
-        Entry.Produced = false;
-    }
-    for (FrameGraphBufferEntry& Entry : Graph.Buffers)
-    {
-        Entry.Produced = false;
-    }
-    for (uint32_t Index = 0; Index < Graph.Passes.Size(); ++Index)
-    {
-        const FrameGraphPassEntry& Pass = Graph.Passes[Index];
+        FrameGraphPassEntry& Pass = *Graph.Passes[I - 1];
         if (!Pass.Live)
         {
             continue;
         }
-        for (uint32_t I = 0; I < Pass.TextureUseCount; ++I)
+        if (Graph.Context && !Pass.Record)
         {
-            const FrameGraphTextureUse&   Use = Graph.TextureUses[Pass.FirstTextureUse + I];
-            const FrameGraphTextureEntry& Entry = Graph.Textures[Use.Texture.Index];
-            const bool                    Available = Entry.Produced || Entry.Kind == FrameGraphResourceKind::Imported;
-            if ((Use.Access == FrameGraphAccessRead || Use.Access == FrameGraphAccessModify) && !Available)
+            LOGF(Error, "Frame graph pass '%s' has no Execute callback", Pass.Name);
+            return false;
+        }
+        for (const GraphDependency* Edge = Pass.Dependencies; Edge; Edge = Edge->Next)
+        {
+            Edge->Producer->Live = true;
+        }
+        for (GraphUse* Use = Pass.Uses; Use; Use = Use->Next)
+        {
+            GraphResource& Resource = Graph.Resources[Use->Index];
+            if (Use->Producer)
             {
-                LOGF(Error, "Frame graph pass '%s' reads texture '%s' before any live pass writes it", Pass.Desc.Name,
-                     Entry.Name ? Entry.Name : "");
+                Use->Producer->Live = true;
+            }
+            else if (Use->Access != GraphAccess::Write && !Resource.ExternalTexture && !Resource.ExternalBuffer &&
+                     Resource.Kind != GraphKind::Previous)
+            {
+                const char* Name = Resource.IsBuffer() ? Resource.Buffer.Name : Resource.Texture.Name;
+                LOGF(Error, "Frame graph pass '%s' reads '%s' before its first write", Pass.Name, Name ? Name : "");
                 return false;
             }
-            if (Use.Access == FrameGraphAccessReadHistory && Entry.Kind != FrameGraphResourceKind::History)
+            if (Use->Access != GraphAccess::Read && Resource.Kind == GraphKind::Previous)
             {
-                LOGF(Error, "Frame graph pass '%s' reads history of '%s', which is not a history texture", Pass.Desc.Name,
-                     Entry.Name ? Entry.Name : "");
+                LOGF(Error, "Frame graph pass '%s' writes previous-frame history", Pass.Name);
                 return false;
             }
-        }
-        for (uint32_t I = 0; I < Pass.BufferUseCount; ++I)
-        {
-            const FrameGraphBufferUse&   Use = Graph.BufferUses[Pass.FirstBufferUse + I];
-            const FrameGraphBufferEntry& Entry = Graph.Buffers[Use.Buffer.Index];
-            if ((Use.Access == FrameGraphAccessRead || Use.Access == FrameGraphAccessModify) && !Entry.Produced &&
-                Entry.Kind != FrameGraphResourceKind::Imported)
+            // Combine simultaneous reads such as depth + SRV or indirect arguments + SRV.
+            GraphUse* Other = Resource.LastAccess;
+            if (Other && Other->PassIndex == Pass.Index)
             {
-                LOGF(Error, "Frame graph pass '%s' reads buffer '%s' before any live pass writes it", Pass.Desc.Name,
-                     Entry.Name ? Entry.Name : "");
-                return false;
+                if (Use->Access != GraphAccess::Read || Other->Access != GraphAccess::Read ||
+                    ((Other->State == RESOURCE_STATE_UNDEFINED) != (Use->State == RESOURCE_STATE_UNDEFINED)))
+                {
+                    LOGF(Error, "Frame graph pass '%s' has conflicting resource accesses. Use Modify for a read-write UAV", Pass.Name);
+                    return false;
+                }
+                Other->State |= Use->State;
             }
-        }
-        // Mark this pass's writes only after checking its reads, so reading its own output still needs an earlier writer.
-        for (uint32_t I = 0; I < Pass.TextureUseCount; ++I)
-        {
-            const FrameGraphTextureUse& Use = Graph.TextureUses[Pass.FirstTextureUse + I];
-            if (IsWrite(Use.Access))
+            else
             {
-                Graph.Textures[Use.Texture.Index].Produced = true;
+                Resource.LastAccess = Use;
             }
-        }
-        for (uint32_t I = 0; I < Pass.BufferUseCount; ++I)
-        {
-            const FrameGraphBufferUse& Use = Graph.BufferUses[Pass.FirstBufferUse + I];
-            if (IsWrite(Use.Access))
-            {
-                Graph.Buffers[Use.Buffer.Index].Produced = true;
-            }
+            Resource.FirstUse = Pass.Index;
+            Resource.LastUse = TF_MAX(Resource.LastUse, Pass.Index);
         }
     }
     return true;
 }
 
-// Gives every produced transient texture a physical texture. Textures share one when their descs match and the previous
-// holder's last use comes strictly before the new holder's first use; the command list transitions the shared texture
-// from whatever state the previous holder left it in, and the first access is always a write.
-static void AssignPhysicalTextures(FrameGraph& Graph)
+// One fork/join per submission. Manual transitions and side effects bound the overlap.
+static void ScheduleAsync(FrameGraphData& Graph)
 {
-    const uint32_t Count = Graph.Textures.Size();
-    Graph.FirstUse.Resize(Count);
-    Graph.LastUse.Resize(Count);
-    for (uint32_t I = 0; I < Count; ++I)
+    Graph.AsyncPass = Graph.AsyncJoin = UINT32_MAX;
+    if (!Graph.Options.AsyncCompute)
     {
-        Graph.FirstUse[I] = UINT32_MAX;
-        Graph.LastUse[I] = 0;
+        return;
     }
-    for (uint32_t Index = 0; Index < Graph.Passes.Size(); ++Index)
+    for (const FrameGraphPassEntry* Pass : Graph.Passes)
     {
-        const FrameGraphPassEntry& Pass = Graph.Passes[Index];
-        if (!Pass.Live)
+        if (!Pass->Live || !Pass->AllowAsync || Pass->ManualTransitions || Pass->SideEffect)
         {
             continue;
         }
-        for (uint32_t I = 0; I < Pass.TextureUseCount; ++I)
+        uint32_t Join = Graph.Passes.Size();
+        bool     Overlap = false;
+        for (uint32_t I = Pass->Index + 1; I < Graph.Passes.Size(); ++I)
         {
-            const uint32_t Texture = Graph.TextureUses[Pass.FirstTextureUse + I].Texture.Index;
-            if (Graph.FirstUse[Texture] == UINT32_MAX)
-            {
-                Graph.FirstUse[Texture] = Index;
-            }
-            Graph.LastUse[Texture] = Index;
-        }
-    }
-    for (FrameGraphPhysicalTexture& Physical : Graph.Physical)
-    {
-        Physical.Assigned = false;
-    }
-    for (FrameGraphTextureEntry& Entry : Graph.Textures)
-    {
-        Entry.Physical = UINT32_MAX;
-    }
-    for (uint32_t Index = 0; Index < Graph.Passes.Size(); ++Index)
-    {
-        if (!Graph.Passes[Index].Live)
-        {
-            continue;
-        }
-        for (uint32_t Texture = 0; Texture < Count; ++Texture)
-        {
-            FrameGraphTextureEntry& Entry = Graph.Textures[Texture];
-            if (Entry.Kind != FrameGraphResourceKind::Transient || !Entry.Produced || Graph.FirstUse[Texture] != Index)
+            const FrameGraphPassEntry* Other = Graph.Passes[I];
+            if (!Other->Live)
             {
                 continue;
             }
-            uint32_t Chosen = UINT32_MAX;
-            for (uint32_t P = 0; P < Graph.Physical.Size() && Chosen == UINT32_MAX; ++P)
+            bool Wait = Other->ManualTransitions || Other->SideEffect;
+            for (const GraphDependency* Edge = Other->Dependencies; Edge && !Wait; Edge = Edge->Next)
             {
-                const FrameGraphPhysicalTexture& Physical = Graph.Physical[P];
-                if (SameTextureDesc(Physical.Desc, Entry.Resolved) && (!Physical.Assigned || Physical.LastPass < Index))
+                Wait = Edge->Producer == Pass;
+            }
+            for (const GraphUse* A = Pass->Uses; A && !Wait; A = A->Next)
+            {
+                for (const GraphUse* B = Other->Uses; B; B = B->Next)
                 {
-                    Chosen = P;
+                    if (A->Index == B->Index)
+                    {
+                        Wait = true;
+                        break;
+                    }
                 }
             }
-            if (Chosen == UINT32_MAX)
+            if (Wait)
             {
-                Chosen = Graph.Physical.Size();
-                FrameGraphPhysicalTexture& Physical = Graph.Physical.EmplaceBack();
-                Physical.Desc = Entry.Resolved;
+                Join = I;
+                break;
             }
-            FrameGraphPhysicalTexture& Physical = Graph.Physical[Chosen];
-            Physical.Assigned = true;
-            Physical.LastPass = Graph.LastUse[Texture];
-            Entry.Physical = Chosen;
+            Overlap = true;
+        }
+        if (Overlap)
+        {
+            Graph.AsyncPass = Pass->Index;
+            Graph.AsyncJoin = Join;
+            for (const GraphUse* Use = Pass->Uses; Use; Use = Use->Next)
+            {
+                GraphResource& Resource = Graph.Resources[Use->Index];
+                Resource.LastUse = TF_MAX(Resource.LastUse, Join - 1);
+            }
+            return;
         }
     }
 }
 
-bool CompileFrameGraph(FrameGraph* Graph)
+static bool SamePoolDesc(const TextureDesc& A, const TextureDesc& B) { return SameTextureDesc(A, B); }
+static bool SamePoolDesc(const BufferDesc& A, const BufferDesc& B)
 {
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("CompileFrameGraph");
-    Graph->Compiled = false;
-    if (!Graph->Width || !Graph->Height)
-    {
-        return false;
-    }
-    for (FrameGraphTextureEntry& Entry : Graph->Textures)
-    {
-        if (Entry.Kind != FrameGraphResourceKind::Imported)
-        {
-            Entry.Resolved = ResolveTexture(*Graph, Entry.Desc);
-        }
-    }
-    CullPasses(*Graph);
-    if (!ValidateUses(*Graph))
-    {
-        return false;
-    }
-    AssignPhysicalTextures(*Graph);
+    return A.Size == B.Size && A.ElementCount == B.ElementCount && A.StructStride == B.StructStride && A.usage == B.usage &&
+           A.StartState == B.StartState && A.Descriptors == B.Descriptors && A.Flags == B.Flags;
+}
 
-    // Drop physical textures no texture uses any more, then create the missing GPU objects.
-    uint32_t Kept = 0;
-    for (uint32_t P = 0; P < Graph->Physical.Size(); ++P)
+// First use is a full write. Do not reuse anything that this same pass still reads.
+template<typename Physical, typename Desc>
+static uint32_t AcquirePhysical(FrameGraphData& Graph, Array<Physical>& Pool, const Desc& Description, uint32_t First, uint32_t Last)
+{
+    uint32_t Index = 0;
+    for (; Index < Pool.Size(); ++Index)
     {
-        if (!Graph->Physical[P].Assigned)
+        const uint32_t Heap = Pool[Index].Heap;
+        if (Heap != UINT32_MAX && Graph.Heaps[Heap].LastFrame == Graph.Frame && Graph.Heaps[Heap].LastPass >= First)
         {
             continue;
         }
-        if (Kept != P)
+        if ((Pool[Index].LastFrame != Graph.Frame || Pool[Index].LastPass < First) && SamePoolDesc(Pool[Index].Desc, Description))
         {
-            Graph->Physical[Kept] = std::move(Graph->Physical[P]);
-            for (FrameGraphTextureEntry& Entry : Graph->Textures)
+            break;
+        }
+    }
+    if (Index == Pool.Size())
+    {
+        Pool.EmplaceBack().Desc = Description;
+    }
+    if (Graph.Context && Pool[Index].LastFrame == 0)
+    {
+        Graph.Create(Pool[Index], First);
+    }
+    if (Pool[Index].Heap != UINT32_MAX)
+    {
+        GraphHeap& Heap = Graph.Heaps[Pool[Index].Heap];
+        Heap.LastFrame = Graph.Frame;
+        Heap.LastPass = Last;
+    }
+    Pool[Index].LastFrame = Graph.Frame;
+    Pool[Index].LastPass = Last;
+    return Index;
+}
+
+static void AllocateResources(FrameGraphData& Graph)
+{
+    for (const FrameGraphPassEntry* Pass : Graph.Passes)
+    {
+        if (!Pass->Live)
+        {
+            continue;
+        }
+        for (const GraphUse* Use = Pass->Uses; Use; Use = Use->Next)
+        {
+            GraphResource& Resource = Graph.Resources[Use->Index];
+            if (Resource.Kind == GraphKind::History || Resource.Kind == GraphKind::Previous)
             {
-                if (Entry.Physical == P)
+                GraphHistory& History = Graph.Histories[Resource.Physical];
+                History.Written |= Use->Access != GraphAccess::Read;
+                if (Graph.Context && !History.Copies[0].IsValid())
                 {
-                    Entry.Physical = Kept;
+                    for (GPUTexture& Copy : History.Copies)
+                    {
+                        Copy = Graph.Context->CreateTexture(History.Desc);
+                    }
                 }
             }
+            else if (Resource.Physical == UINT32_MAX && Resource.Kind == GraphKind::Texture)
+            {
+                Resource.Physical = AcquirePhysical(Graph, Graph.Textures, Resource.Texture, Pass->Index, Resource.LastUse);
+            }
+            else if (Resource.Physical == UINT32_MAX && Resource.Kind == GraphKind::Buffer)
+            {
+                Resource.Physical = AcquirePhysical(Graph, Graph.Buffers, Resource.Buffer, Pass->Index, Resource.LastUse);
+            }
         }
-        ++Kept;
     }
-    Graph->Physical.Resize(Kept);
-    if (Graph->pContext)
+}
+
+bool FrameGraph::Compile()
+{
+    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("CompileFrameGraph");
+    if (!Data->Width || Data->Finished)
     {
-        for (FrameGraphPhysicalTexture& Physical : Graph->Physical)
-        {
-            if (!Physical.Texture.IsValid() || Physical.Texture.GetWidth() != Physical.Desc.Width ||
-                Physical.Texture.GetHeight() != Physical.Desc.Height)
-            {
-                Physical.Texture = Graph->pContext->CreateTexture(Physical.Desc);
-            }
-        }
-        for (FrameGraphTextureEntry& Entry : Graph->Textures)
-        {
-            if (Entry.Kind != FrameGraphResourceKind::History)
-            {
-                continue;
-            }
-            for (GPUTexture& Copy : Entry.HistoryTextures)
-            {
-                if (!Copy.IsValid() || Copy.GetWidth() != Entry.Resolved.Width || Copy.GetHeight() != Entry.Resolved.Height)
-                {
-                    Copy = Graph->pContext->CreateTexture(Entry.Resolved);
-                    Entry.HistoryValid = false;
-                }
-            }
-        }
-        for (FrameGraphBufferEntry& Entry : Graph->Buffers)
-        {
-            if (Entry.Kind == FrameGraphResourceKind::Imported)
-            {
-                continue;
-            }
-            const BufferDesc Desc = Entry.Desc.Resolve(Graph->Width, Graph->Height);
-            if (!Entry.Buffer.IsValid() || Entry.ResolvedSize != Desc.Size)
-            {
-                Entry.Buffer = Graph->pContext->CreateBuffer(Desc);
-                Entry.ResolvedSize = Desc.Size;
-            }
-        }
+        return false;
     }
-    else
+    if (Data->Compiled)
     {
-        for (FrameGraphBufferEntry& Entry : Graph->Buffers)
-        {
-            if (Entry.Kind != FrameGraphResourceKind::Imported)
-            {
-                Entry.ResolvedSize = Entry.Desc.Resolve(Graph->Width, Graph->Height).Size;
-            }
-        }
+        return true;
     }
-    Graph->Dirty = false;
-    Graph->Compiled = true;
+    LinkVersions(*Data);
+    if (!CullPasses(*Data))
+    {
+        return false;
+    }
+    ScheduleAsync(*Data);
+    AllocateResources(*Data);
+    Data->PlanResources();
+    Data->Compiled = true;
     return true;
 }
 } // namespace hz

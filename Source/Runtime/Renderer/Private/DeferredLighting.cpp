@@ -1,6 +1,5 @@
 // Adapted from Cookbook lighting.frag.slang; see ../Cookbook-LICENSE.txt.
 #include "DeferredLighting.h"
-#include "Profiler/IProfiler.h"
 
 static uint32_t GetSamplerBinding(const hz::GPUSampler* Sampler)
 {
@@ -28,52 +27,66 @@ struct DeferredLightingConstants
 };
 static_assert(sizeof(DeferredLightingConstants) == 15 * sizeof(uint32_t));
 
-DeferredLighting::DeferredLighting(hz::RenderContext& Context)
+DeferredLighting::DeferredLighting(hz::RenderContext& Context): RenderPass(Context, "DeferredLighting")
 {
-    Pipeline = Context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSMain" },
-                                                                            { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PSMain" } },
-                                                                .pFileName = "Lighting/DeferredLighting.slang" },
-                                                .colorTargets = { { .Format = ColorFormat } },
-                                                .Name = "Renderer.DeferredLighting" });
+    Pipeline = CreateFullscreenPipeline("Renderer.DeferredLighting", "Lighting/DeferredLighting.slang", ColorFormat);
     ASSERT(Pipeline.IsValid());
 }
-void DeferredLighting::Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer,
-                               const LightingResources& Resources, const hz::GPUTexture& Color)
-{
-    PROFILER_SET_CPU_SCOPE_AUTO_NAMED("DeferredLighting::Execute");
-    ASSERT(Color.IsValid() && Resources.LightingFrame.IsValid());
-    ASSERT(GBuffer.Emissive && GBuffer.NormalMaterial && GBuffer.BaseColorMetallic && GBuffer.Depth);
-    ASSERT(Resources.Environment && Resources.BRDFLut && Resources.EnvironmentSampler);
 
-    Commands.Read(Resources.LocalLights);
-    Commands.Read(Resources.ActiveLocalLights);
-    Commands.Read(Resources.TileLightBitMasks);
-    const DeferredLightingConstants Constants = {
-        .FrameDataSrv = Commands.Read(Frame),
-        .LightingFrameSrv = Commands.Read(Resources.LightingFrame),
-        .EmissiveSrv = Commands.Read(GBuffer.Emissive),
-        .NormalMaterialSrv = Commands.Read(GBuffer.NormalMaterial),
-        .BaseColorMetallicSrv = Commands.Read(GBuffer.BaseColorMetallic),
-        .DepthSrv = Commands.Read(GBuffer.Depth),
-        .ShadowMapSrv = Commands.Read(Resources.ShadowMap),
-        .ShadowComparisonSampler = GetSamplerBinding(Resources.ShadowComparisonSampler),
-        .EnvironmentSrv = Commands.Read(Resources.Environment),
-        .IrradianceSrv = Commands.Read(Resources.Irradiance),
-        .BrdfLutSrv = Commands.Read(Resources.BRDFLut),
-        .EnvironmentSampler = GetSamplerBinding(Resources.EnvironmentSampler),
-        .RtShadowAOSrv = Commands.Read(Resources.RTShadowAO),
-        .RtReflectionSrv = Commands.Read(Resources.RTReflection),
-        .GTAOSrv = Commands.Read(Resources.GTAO),
-    };
-    Commands.BeginGpuTimestamp("DeferredLighting");
-    // Keep graphics state active during GBV attachment-transition checks after DXR.
-    Commands.SetPipeline(Pipeline);
-    Commands.BeginRendering(
-        { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
-    Commands.SetViewport(0, 0, (float)Color.GetWidth(), (float)Color.GetHeight());
-    Commands.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
-    Commands.SetRootConstants(Constants);
-    Commands.Draw(3);
-    Commands.EndRendering();
-    Commands.EndGpuTimestamp();
+void LightingResources::ReadLightBuffers(hz::FrameGraphPass Pass) const
+{
+    Pass.Read(LocalLights);
+    Pass.Read(ActiveLocalLights);
+    Pass.Read(TileLightBitMasks);
+}
+
+void DeferredLighting::AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out)
+{
+    Out.Color = FG.CreateTexture({ .Name = "Renderer.SceneColor", .Format = ColorFormat, .Usage = hz::GraphTextureUsage::Color });
+    hz::FrameGraphPass Pass = FG.AddPass(GetName());
+    Pass.Write(Out.Color, RESOURCE_STATE_RENDER_TARGET);
+    In.Lighting.ReadLightBuffers(Pass);
+    Pass.Read(In.Frame.Buffer);
+    Pass.Read(In.Lighting.LightingFrame.Buffer);
+    Pass.Read(In.Geometry.Emissive);
+    Pass.Read(In.Geometry.NormalMaterial);
+    Pass.Read(In.Geometry.BaseColorMetallic);
+    Pass.Read(In.Geometry.Depth);
+    Pass.Read(In.Lighting.ShadowMap);
+    const hz::FrameGraphTexture Environment = Pass.Read(In.Lighting.Environment);
+    const hz::FrameGraphTexture Irradiance = Pass.Read(In.Lighting.Irradiance);
+    const hz::FrameGraphTexture BrdfLut = Pass.Read(In.Lighting.BRDFLut);
+    Pass.Read(In.RTShadowAO);
+    Pass.Read(In.RTReflection);
+    Pass.Read(In.Occlusion);
+    Pass.Execute(
+        [this, In, Out, Environment, Irradiance, BrdfLut](hz::CommandList& Cmd, const hz::PassResources& Resources)
+        {
+            const hz::GPUTexture&           Color = *Resources.GetTexture(Out.Color);
+            const DeferredLightingConstants Params = {
+                .FrameDataSrv = In.Frame.Index,
+                .LightingFrameSrv = In.Lighting.LightingFrame.Index,
+                .EmissiveSrv = Resources.GetSrv(In.Geometry.Emissive),
+                .NormalMaterialSrv = Resources.GetSrv(In.Geometry.NormalMaterial),
+                .BaseColorMetallicSrv = Resources.GetSrv(In.Geometry.BaseColorMetallic),
+                .DepthSrv = Resources.GetSrv(In.Geometry.Depth),
+                .ShadowMapSrv = Resources.GetSrv(In.Lighting.ShadowMap),
+                .ShadowComparisonSampler = GetSamplerBinding(In.Lighting.ShadowComparisonSampler),
+                .EnvironmentSrv = Resources.GetSrv(Environment),
+                .IrradianceSrv = Resources.GetSrv(Irradiance),
+                .BrdfLutSrv = Resources.GetSrv(BrdfLut),
+                .EnvironmentSampler = GetSamplerBinding(In.Lighting.EnvironmentSampler),
+                .RtShadowAOSrv = Resources.GetSrv(In.RTShadowAO),
+                .RtReflectionSrv = Resources.GetSrv(In.RTReflection),
+                .GTAOSrv = Resources.GetSrv(In.Occlusion),
+            };
+            Cmd.SetPipeline(Pipeline);
+            Cmd.BeginRendering(
+                { .colorAttachments = { { .pTexture = &Color, .loadAction = LOAD_ACTION_DONTCARE, .storeAction = STORE_ACTION_STORE } } });
+            Cmd.SetViewport(0, 0, float(Color.GetWidth()), float(Color.GetHeight()));
+            Cmd.SetScissor(0, 0, Color.GetWidth(), Color.GetHeight());
+            Cmd.SetRootConstants(Params);
+            Cmd.Draw(3);
+            Cmd.EndRendering();
+        });
 }

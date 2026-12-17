@@ -238,7 +238,18 @@ TEST_F(SceneAssetLoaderTest, ClusteredLightingMatchesFullLoopAcrossTilesAndDepth
         frame.ActiveLocalLightsSrv = activeList.GetSrvIndex();
         const hz::GPUBuffer lighting = upload(&frame, sizeof(frame), sizeof(frame));
         hz::CommandList&    commands = context.AcquireCommandList();
-        clusters.BuildLightTileMasks(commands, camera, masks, lightBuffer, activeList, localCount);
+        hz::FrameGraph      graph(&context);
+        ASSERT_TRUE(graph.Begin(width, height));
+        ClusteredLighting::Outputs maskOutput;
+        clusters.AddPass(graph,
+                         { .Camera = camera,
+                           .TileLightBitMasks = masks,
+                           .Lights = lightBuffer,
+                           .ActiveLights = activeList,
+                           .ActiveLocalLightCount = localCount },
+                         maskOutput);
+        EXPECT_EQ(maskOutput.TileLightBitMasks.Index, graph.Import(masks, true).Index);
+        ASSERT_TRUE(graph.Execute(commands));
         const hz::GPUBuffer* buffers[] = { &uploadArena.GetBuffer(), &lighting, &lightBuffer, &activeList, &masks };
         commands.SetPipeline(compare);
         commands.SetRootConstant({ lighting.GetSrvIndex(), output.GetUavIndex(), width, height });

@@ -1,8 +1,11 @@
 #pragma once
+#include "RenderPass.h"
 
 #include "DeferredLighting.h"
+#include "GBuffer.h"
 #include "Core/ICVar.h"
 #include "Scene/GpuDrawList.h"
+#include "Graphics/FrameUploadBuffer.h"
 #include "Core/IUniquePtr.h"
 
 extern hz::CVar GRTShadows;
@@ -31,6 +34,7 @@ class RayTracingScene;
 class ScreenSpaceDenoise;
 class HybridReflections;
 struct HybridReflectionView;
+struct FrameData;
 
 // Viewport-sized resources of the ray traced effects. History and PreviousDepth are written this frame; the Previous*
 // copies hold last frame's, valid only when HistoryValid is set.
@@ -50,9 +54,29 @@ struct RayTracedEffectsTargets
     bool                  ReflectionHistoryValid = false;
 };
 
-class RayTracedEffects
+class RayTracedEffects final: public RenderPass
 {
 public:
+    struct Inputs
+    {
+        GBuffer::Outputs         Geometry;
+        const LightingResources& Lighting;
+        const hz::SceneView&     View;
+        const hz::GpuDrawList&   Draws;
+        hz::BufferSrv            Frame;
+        hz::FrameUploadBuffer&   Upload;
+        const FrameData&         Camera;
+        const Matrix4&           Pose;
+        float                    EnvironmentIntensity;
+        uint32_t                 FrameNumber;
+        bool                     FirstView;
+    };
+    struct Outputs
+    {
+        hz::FrameGraphTexture ShadowAO;
+        hz::FrameGraphTexture Reflection;
+    };
+
     static constexpr hz::Format ResultFormat = hz::Format::R8G8_UNORM;
     static constexpr hz::Format ScratchFormat = hz::Format::R16G16_SFLOAT;
     // Shadow, AO and the per-pixel history length.
@@ -65,18 +89,19 @@ public:
     RayTracedEffects(hz::RenderContext& Context, RayTracingScene& Scene, const hz::GPUTexture& Noise);
     ~RayTracedEffects();
 
-    void MarkDirty();
-    void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
-                 const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
-                 bool HybridEnabled, bool UpdateScene);
-    void StoreHybridSceneColor(hz::CommandList& Cmd, const hz::GPUTexture& Color);
-    void ExecuteHybrid(hz::CommandList& Commands, const DeferredGBuffer& GBuffer, const hz::SceneView& View, const hz::GpuDrawList& Draws,
-                       const LightingResources& Lighting, const HybridReflectionView& HybridView);
-    bool IsSupported() const { return Supported; }
+    static void              SetAvailable(bool Supported);
+    void                     MarkDirty();
+    void                     AddPass(hz::FrameGraph& FG, const Inputs& In, Outputs& Out);
+    void                     StoreHybridSceneColor(hz::FrameGraph& FG, hz::FrameGraphTexture Color);
     RayTracedEffectsSettings Settings;
 
 private:
-    hz::RenderContext&                Context;
+    void Execute(hz::CommandList& Commands, hz::BufferSrv Frame, const DeferredGBuffer& GBuffer, const hz::SceneView& View,
+                 const hz::GpuDrawList& Draws, const LightingResources& Lighting, const RayTracedEffectsTargets& Targets,
+                 bool HybridEnabled, bool UpdateScene);
+    void ExecuteHybrid(hz::CommandList& Commands, const DeferredGBuffer& GBuffer, const hz::SceneView& View, const hz::GpuDrawList& Draws,
+                       const LightingResources& Lighting, const HybridReflectionView& HybridView);
+
     RayTracingScene&                  RayScene;
     hz::UniquePtr<ScreenSpaceDenoise> Denoiser;
     hz::UniquePtr<HybridReflections>  Hybrid;
@@ -98,6 +123,5 @@ private:
     uint32_t        FrameIndex = 0;
     uint64_t        AssetRevision = 0;
     bool            MarkedDirty = true;
-    bool            Supported = false;
     bool            HybridDirty = true;
 };
