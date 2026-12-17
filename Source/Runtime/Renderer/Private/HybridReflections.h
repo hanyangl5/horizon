@@ -13,7 +13,7 @@ struct HybridReflectionView
     const FrameData&      Camera;
     const Matrix4&        Pose;
     const hz::GPUTexture& Output;
-    const hz::GPUTexture* ShadowMap;
+    const hz::GPUTexture*  ShadowMap;
     float                 EnvironmentIntensity;
     uint32_t              FrameNumber;
 };
