@@ -39,6 +39,8 @@ struct GeometryBindingConstants
 };
 static_assert(sizeof(GeometryBindingConstants) == 5 * sizeof(uint32_t));
 
+static hz::CVar GMeshlets("r.Meshlets", true, "Draw cooked static meshes using GPU-culled meshlets.");
+static hz::CVar GMeshletConeCulling("r.Meshlets.ConeCulling", false, "Cull back-facing meshlets on single-sided materials.");
 static hz::CVar GClusteredLighting("r.ClusteredLighting", true, "0 uses the full light loop, 1 enables light culling.");
 static hz::CVar GTemporalAA("r.TAA", false, "Temporal antialiasing.");
 static hz::CVar GTransparency("r.Transparency", true, "Blended transparent surfaces.");
@@ -62,7 +64,7 @@ GBuffer::GBuffer(hz::RenderContext& Context)
         { .Format = GBufferFormats[3] },
     },
     .depthStencilFormat = DepthFormat,
-    .indirectDrawId = true,
+    .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount,
     .Name = "Renderer.GeometryPipeline",
 });
 
@@ -308,8 +310,13 @@ void hz::SceneRenderer::BuildGraph(RenderViewState& State)
     hz::AddFrameGraphPass(G,
                           {
                               .Name = "BuildDrawCommands",
-                              .Execute = [](const hz::FrameGraphContext& Pass, void* UserData)
-                              { static_cast<BuildDrawCommands*>(UserData)->Execute(Pass.Commands, Inputs(Pass).Draws); },
+                              .Execute =
+                                  [](const hz::FrameGraphContext& Pass, void* UserData)
+                              {
+                                  const FrameInputs& Frame = Inputs(Pass);
+                                  static_cast<BuildDrawCommands*>(UserData)->Execute(Pass.Commands, Frame.View, Frame.Draws, Frame.Frame,
+                                                                                     GMeshletConeCulling.GetBool());
+                              },
                               .UserData = DrawCommandBuilder.Get(),
                               .Buffers = BuildLists,
                           });
@@ -964,7 +971,7 @@ bool hz::SceneRenderer::Render(Span<const RenderView> Requested, float DeltaSeco
     CommandList&    Commands = Context.AcquireCommandList();
     const SceneView SceneFrame = { .Scene = Scene, .GpuScene = GpuSceneData, .Assets = Assets, .Skinning = &Skinning };
     Skinning.Prepare(GpuSceneData.GetFrameResources());
-    Draws.Prepare(SceneFrame);
+    Draws.Prepare(SceneFrame, GMeshlets.GetBool());
     ++FrameNumber;
     for (uint32_t I = 0; I < Requested.Count; ++I)
     {

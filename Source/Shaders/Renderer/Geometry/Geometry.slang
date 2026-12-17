@@ -1,10 +1,10 @@
 #include "../Common/Frame.slang"
-#include "../Common/SceneData.slang"
+#include "Meshlet.slang"
 
 cbuffer RootConstant0
 {
-    uint  InstanceIndex;
-    uint  MaterialIndex;
+    // Indirect draws supply (DrawId, MeshletIndex). Direct draws supply (Instance, Material).
+    uint2 DrawKey;
     uint  MaterialId;
     uint  FrameDataSrv;
     uint  InstancesSrv;
@@ -112,22 +112,28 @@ float3 SurfaceNormal(float3 Normal, float3 WorldPosition)
 
 PSInput VSMain(uint VertexId : SV_VertexID)
 {
-    return BuildVertex(VertexId, InstanceIndex, MaterialIndex, MaterialId, PositionsSrv, NormalsSrv, TexcoordsSrv);
+    return BuildVertex(VertexId, DrawKey.x, DrawKey.y, MaterialId, PositionsSrv, NormalsSrv, TexcoordsSrv);
 }
 
-// Vertex pulling: the indirect draw count is the submesh index count. Pull the real index and vertex streams from the
-// draw data, then build the vertex with the instance transform.
 PSInput VSIndirect(uint VertexId : SV_VertexID)
 {
-    const uint                DrawId = InstanceIndex;
     StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
-    const GpuDrawData         Draw = Draws[DrawId];
-    ByteAddressBuffer         Indices = ResourceDescriptorHeap[NonUniformResourceIndex(Draw.Indices)];
-    const uint                IndexPosition = (Draw.FirstIndex + VertexId) * Draw.IndexStride;
-    const uint                Packed = Indices.Load(IndexPosition & ~3u);
-    const uint                Index = Draw.IndexStride == 2 ? ((Packed >> ((IndexPosition & 2u) * 8u)) & 0xffffu) : Packed;
-    return BuildVertex(uint(int(Index) + Draw.VertexOffset), Draw.Instance, Draw.Material, Draw.MaterialId, Draw.Positions,
-                       Draw.Normals, Draw.Texcoords);
+    const GpuDrawData Draw = Draws[DrawKey.x];
+    const uint MeshletIndex = DrawKey.y;
+    uint Vertex;
+    if (MeshletIndex != 0xffffffffu)
+    {
+        Vertex = FetchMeshletVertex(Draw, MeshletIndex, VertexId);
+    }
+    else
+    {
+        ByteAddressBuffer Indices = ResourceDescriptorHeap[NonUniformResourceIndex(Draw.Indices)];
+        const uint Address = (Draw.FirstIndex + VertexId) * Draw.IndexStride;
+        const uint Packed = Indices.Load(Address & ~3u);
+        const uint Index = Draw.IndexStride == 2 ? ((Packed >> ((Address & 2u) * 8u)) & 0xffffu) : Packed;
+        Vertex = uint(int(Index) + Draw.VertexOffset);
+    }
+    return BuildVertex(Vertex, Draw.Instance, Draw.Material, Draw.MaterialId, Draw.Positions, Draw.Normals, Draw.Texcoords);
 }
 
 float3x3 CotangentFrame(float3 N, float3 P, float2 Uv)

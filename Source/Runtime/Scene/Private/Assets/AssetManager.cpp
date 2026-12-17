@@ -445,7 +445,10 @@ public:
                                    .vertexStreamOffset = vertexStreams.Size(),
                                    .vertexStreamCount = MeshValue.GetVertexBufferCount(),
                                    .submeshOffset = submeshes.Size(),
-                                   .submeshCount = MeshValue.GetDescription().submeshes.Count };
+                                   .submeshCount = MeshValue.GetDescription().submeshes.Count,
+                                   .MeshletSrv =
+                                       MeshValue.GetMeshletBuffer().IsValid() ? MeshValue.GetMeshletBuffer().GetSrvIndex() : UINT32_MAX,
+                                   .MeshletBoundsOffset = MeshValue.GetMeshletBoundsOffset() };
             for (uint32_t Stream = 0; Stream < MeshValue.GetVertexBufferCount(); ++Stream)
             {
                 const GPUBuffer& BufferValue = MeshValue.GetVertexBuffer(Stream);
@@ -455,8 +458,12 @@ public:
             for (uint32_t Draw = 0; Draw < MeshValue.GetDescription().submeshes.Count; ++Draw)
             {
                 const IndirectDrawIndexArguments& Args = MeshValue.GetDraw(Draw);
-                submeshes.PushBack(
-                    { .indexCount = Args.indexCount, .firstIndex = Args.startIndex, .vertexOffset = (int32_t)Args.vertexOffset });
+                const MeshletRange                Range = MeshValue.GetMeshlets(Draw);
+                submeshes.PushBack({ .indexCount = Args.indexCount,
+                                     .firstIndex = Args.startIndex,
+                                     .vertexOffset = (int32_t)Args.vertexOffset,
+                                     .FirstMeshlet = Range.First,
+                                     .MeshletCount = Range.Count });
             }
         }
         else if (AssetValue.pEntry->Type == AssetType::Material)

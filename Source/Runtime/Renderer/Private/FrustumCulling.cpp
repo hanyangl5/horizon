@@ -48,6 +48,7 @@ void FrustumCulling::Execute(hz::CommandList& Commands, const FrameData& Camera,
                                        .DrawListCount = Draws.GetListCount(),
                                        .CullingEnabled = Culling ? 1u : 0u,
                                        .GroupsX = TF_MIN(GroupCount, MaxGroupsX),
+                                       .MeshletWorkUav = Draws.HasMeshlets() ? Commands.Write(Draws.GetMeshletWork()) : UINT32_MAX,
                                        .ViewFrustum = BuildFrustum(Camera.ViewProjection, Camera.InverseViewProjection) };
     Commands.SetRootConstants(Binding);
     // Even an empty view must reset the list counters.
@@ -62,10 +63,27 @@ BuildDrawCommands::BuildDrawCommands(hz::RenderContext& Context)
         { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.BuildDrawCommands" } },
                           .pFileName = "Geometry/BuildDrawCommands.slang" },
           .Name = "Renderer.BuildDrawCommands" });
-    ASSERT(Pipeline.IsValid());
+    MeshletPipeline = Context.CreateComputePipeline(
+        { .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain", .Name = "Renderer.MeshletCulling" } },
+                          .pFileName = "Geometry/MeshletCulling.slang" },
+          .Name = "Renderer.MeshletCulling" });
+    ASSERT(Pipeline.IsValid() && MeshletPipeline.IsValid());
 }
 
-void BuildDrawCommands::Execute(hz::CommandList& Commands, const hz::GpuDrawList& Draws)
+struct MeshletCullConstants
+{
+    uint32_t DrawsSrv;
+    uint32_t InstancesSrv;
+    uint32_t MaterialsSrv;
+    uint32_t FrameSrv;
+    uint32_t MeshletWorkSrv;
+    uint32_t DrawListsSrv;
+    uint32_t DrawCountsUav;
+    uint32_t DrawListCount;
+};
+
+void BuildDrawCommands::Execute(hz::CommandList& Commands, const hz::SceneView& View, const hz::GpuDrawList& Draws, hz::BufferSrv Frame,
+                                bool ConeCulling)
 {
     if (!Draws.GetCount())
     {
@@ -80,12 +98,34 @@ void BuildDrawCommands::Execute(hz::CommandList& Commands, const hz::GpuDrawList
                                          .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
                                          .DrawCount = Draws.GetCount(),
                                          .DrawListCount = Draws.GetListCount(),
-                                         .GroupsX = TF_MIN(GroupCount, MaxGroupsX) };
+                                         .GroupsX = TF_MIN(GroupCount, MaxGroupsX),
+                                         .MeshletWorkUav = Draws.HasMeshlets() ? Commands.Write(Draws.GetMeshletWork()) : UINT32_MAX };
     Commands.SetRootConstants(Binding);
     for (uint32_t List = 0; List < Draws.GetListCount(); ++List)
     {
         Commands.Write(Draws.GetCommands({ List }));
     }
     Commands.Dispatch(Binding.GroupsX, (GroupCount + MaxGroupsX - 1) / MaxGroupsX);
+    Commands.EndGpuTimestamp();
+
+    if (!Draws.HasMeshlets())
+    {
+        return;
+    }
+    ASSERT(Frame.IsValid());
+    Commands.BeginGpuTimestamp("Meshlet Culling");
+    Commands.SetPipeline(MeshletPipeline);
+    const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
+    // Both dispatches append to disjoint command ranges. Only the counters need a UAV barrier between them.
+    const MeshletCullConstants Meshlets = { .DrawsSrv = Binding.DrawsSrv,
+                                            .InstancesSrv = Commands.Read(Gpu.instances),
+                                            .MaterialsSrv = ConeCulling ? Commands.Read(Gpu.materials) : UINT32_MAX,
+                                            .FrameSrv = Commands.Read(Frame),
+                                            .MeshletWorkSrv = Commands.Read(Draws.GetMeshletWork()),
+                                            .DrawListsSrv = Binding.DrawListsSrv,
+                                            .DrawCountsUav = Commands.Write(Draws.GetDrawCounts()),
+                                            .DrawListCount = Binding.DrawListCount };
+    Commands.SetRootConstants(Meshlets);
+    Commands.DispatchIndirect(Draws.GetMeshletWork(), 0);
     Commands.EndGpuTimestamp();
 }

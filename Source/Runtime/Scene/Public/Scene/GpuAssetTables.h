@@ -42,6 +42,8 @@ struct GpuMeshData
     uint32_t  vertexStreamCount = 0;
     uint32_t  submeshOffset = 0;
     uint32_t  submeshCount = 0;
+    uint32_t  MeshletSrv = UINT32_MAX;
+    uint32_t  MeshletBoundsOffset = 0;
 };
 struct GpuVertexStream
 {
@@ -53,6 +55,8 @@ struct GpuSubmeshData
     uint32_t indexCount = 0;
     uint32_t firstIndex = 0;
     int32_t  vertexOffset = 0;
+    uint32_t FirstMeshlet = 0;
+    uint32_t MeshletCount = 0;
 };
 struct GpuMaterialData
 {

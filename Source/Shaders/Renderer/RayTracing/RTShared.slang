@@ -36,25 +36,8 @@ cbuffer RootConstant0
 
 GpuDrawData LoadRTDraw(uint Index)
 {
-    ByteAddressBuffer Draws = ResourceDescriptorHeap[DrawsSrv];
-    uint Offset = Index * sizeof(GpuDrawData);
-    uint4 Object = Draws.Load4(Offset);
-    uint4 Buffers = Draws.Load4(Offset + sizeof(uint4));
-    uint4 Geometry = Draws.Load4(Offset + 2 * sizeof(uint4));
-    GpuDrawData Draw;
-    Draw.Instance = Object.x;
-    Draw.Material = Object.y;
-    Draw.MaterialId = Object.z;
-    Draw.Category = (RenderCategory)Object.w;
-    Draw.Positions = Buffers.x;
-    Draw.Normals = Buffers.y;
-    Draw.Texcoords = Buffers.z;
-    Draw.Indices = Buffers.w;
-    Draw.IndexStride = Geometry.x;
-    Draw.FirstIndex = Geometry.y;
-    Draw.VertexOffset = asint(Geometry.z);
-    Draw.IndexCount = Geometry.w;
-    return Draw;
+    StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
+    return Draws[Index];
 }
 
 #include "RTGeometry.slang"

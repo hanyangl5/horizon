@@ -2,6 +2,7 @@
 #include "Profiler/IProfiler.h"
 #include "Core/ILog.h"
 #include "Scene/GpuSkinning.h"
+#include "Shaders/Renderer/Geometry/MeshletWork.h"
 
 namespace hz
 {
@@ -28,15 +29,14 @@ DrawListID GpuDrawList::AddList(const DrawList& List)
 {
     ASSERT(ListCount < MaxLists && List.Categories);
     Lists[ListCount] = List;
-    ListCapacity = 0;
     return { ListCount++ };
 }
 
 void GpuDrawList::DrawIndirect(CommandList& Commands, DrawListID List) const
 {
-    if (GetCount())
+    if (MaxCommands[List.index])
     {
-        Commands.DrawIndirect(GetCommands(List), 0, GetCount(), &DrawCounts, List.index * sizeof(uint32_t));
+        Commands.DrawIndirect(GetCommands(List), 0, MaxCommands[List.index], &DrawCounts, List.index * sizeof(uint32_t));
     }
 }
 
@@ -45,7 +45,7 @@ static bool MatchesGeometry(const DrawGeometry& Geometry, GpuSubmeshRef Mesh, bo
     return Geometry.Mesh == Mesh && Geometry.Opaque == Opaque && Geometry.SkinnedInstance == SkinnedInstance;
 }
 
-void GpuDrawList::Prepare(const SceneView& View)
+void GpuDrawList::Prepare(const SceneView& View, bool UseMeshlets)
 {
     PROFILER_SET_CPU_SCOPE_AUTO_NAMED("GpuDrawList::Prepare");
     const GpuAssetTables& Tables = View.GpuScene.GetAssetTables();
@@ -61,6 +61,8 @@ void GpuDrawList::Prepare(const SceneView& View)
         MaterialRevision = Tables.revision;
     }
     DrawData.Clear();
+    MaxMeshletBatches = 0;
+    uint32_t   CategoryCommands[uint32_t(RenderCategory::Count)] = {};
     uint32_t   GeometryCount = 0;
     bool       GeometryChanged = false;
     const auto MarkGeometryChanged = [&]
@@ -147,6 +149,16 @@ void GpuDrawList::Prepare(const SceneView& View)
                            .FirstIndex = Submesh.firstIndex,
                            .VertexOffset = Submesh.vertexOffset,
                            .IndexCount = Submesh.indexCount };
+                // The cooked sphere and cone are only valid for undeformed geometry.
+                if (UseMeshlets && !Skinned && Submesh.MeshletCount)
+                {
+                    Output.MeshletSrv = Mesh->MeshletSrv;
+                    Output.MeshletBoundsOffset = Mesh->MeshletBoundsOffset;
+                    Output.FirstMeshlet = Submesh.FirstMeshlet;
+                    Output.MeshletCount = Submesh.MeshletCount;
+                    MaxMeshletBatches += (Output.MeshletCount + MESHLETS_PER_BATCH - 1) / MESHLETS_PER_BATCH;
+                }
+                CategoryCommands[Output.Category] += TF_MAX(1u, Output.MeshletCount);
                 if (Skinned)
                 {
                     Output.Positions = Skinned->Positions.GetSrvIndex();
@@ -195,20 +207,48 @@ void GpuDrawList::Prepare(const SceneView& View)
                                                      .Descriptors = DESCRIPTOR_TYPE_BUFFER | DESCRIPTOR_TYPE_RW_BUFFER });
         ASSERT(PrimitiveVisibility.IsValid());
     }
-    if (!ListCapacity || Count > ListCapacity)
+    const uint64_t WorkBytes = sizeof(MeshletDispatch) + MaxMeshletBatches * sizeof(MeshletBatch);
+    if (MaxMeshletBatches && MeshletWork.GetSize() < WorkBytes)
     {
-        ListCapacity = TF_MAX(64u, TF_MAX(Count, ListCapacity * 2));
-        const BufferDesc Arguments = { .Size = uint64_t(ListCapacity) * sizeof(IndirectDrawCommand),
-                                       .ElementCount = ListCapacity,
-                                       .StructStride = sizeof(IndirectDrawCommand),
-                                       .Name = "Renderer.IndirectDraws",
-                                       .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
-                                       .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
-                                       .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER | DESCRIPTOR_TYPE_INDIRECT_BUFFER };
-        for (uint32_t List = 0; List < ListCount; ++List)
+        const uint64_t Size = TF_MAX(WorkBytes, MeshletWork.GetSize() * 2);
+        MeshletWork = Context.CreateBuffer(
+            { .Size = Size,
+              .ElementCount = uint32_t(Size / sizeof(uint32_t)),
+              .Name = "Renderer.MeshletWork",
+              .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+              .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+              .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW | DESCRIPTOR_TYPE_RW_BUFFER_RAW | DESCRIPTOR_TYPE_INDIRECT_BUFFER });
+        ASSERT(MeshletWork.IsValid());
+    }
+    bool UpdateLists = !DrawListBuffer.IsValid();
+    for (uint32_t List = 0; List < ListCount; ++List)
+    {
+        uint32_t Limit = 0;
+        for (uint32_t Category = 0; Category < TF_ARRAY_COUNT(CategoryCommands); ++Category)
         {
-            ListBuffers[List] = Context.CreateBuffer(Arguments);
+            if (Lists[List].Categories & (1u << Category))
+            {
+                Limit += CategoryCommands[Category];
+            }
         }
+        MaxCommands[List] = Lists[List].FrustumCull ? Limit : Count;
+        const uint32_t Capacity = uint32_t(ListBuffers[List].GetSize() / sizeof(IndirectDrawCommand));
+        if (!Capacity || MaxCommands[List] > Capacity)
+        {
+            const uint32_t NewCapacity = TF_MAX(64u, TF_MAX(MaxCommands[List], Capacity * 2));
+            ListBuffers[List] = Context.CreateBuffer({ .Size = uint64_t(NewCapacity) * sizeof(IndirectDrawCommand),
+                                                       .ElementCount = NewCapacity,
+                                                       .StructStride = sizeof(IndirectDrawCommand),
+                                                       .Name = "Renderer.IndirectDraws",
+                                                       .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                       .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                                       .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER | DESCRIPTOR_TYPE_INDIRECT_BUFFER });
+            ASSERT(ListBuffers[List].IsValid());
+            UpdateLists = true;
+        }
+    }
+    if (UpdateLists)
+    {
         DrawListBuffer = Context.CreateBuffer({ .Size = sizeof(DrawList) * MaxLists,
                                                 .ElementCount = MaxLists,
                                                 .StructStride = sizeof(DrawList),

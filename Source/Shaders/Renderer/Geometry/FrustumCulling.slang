@@ -2,6 +2,7 @@
 // Copyright (c) 2024 Packt. MIT license: ../../../../Examples/Renderer/Cookbook-LICENSE.txt.
 #include "../Common/Culling.slang"
 #include "../Common/SceneData.slang"
+#include "MeshletWork.h"
 
 cbuffer RootConstant0
 {
@@ -12,6 +13,7 @@ cbuffer RootConstant0
     uint    DrawListCount;
     uint    CullingEnabled;
     uint    GroupsX;
+    uint    MeshletWorkUav;
     Frustum ViewFrustum;
 };
 
@@ -59,6 +61,12 @@ void CSMain(uint Lane : SV_GroupIndex, uint3 Group : SV_GroupID)
         DrawCounts[InstanceIndex] = 0;
     }
 
+    if (InstanceIndex == 0 && MeshletWorkUav != 0xffffffffu)
+    {
+        RWByteAddressBuffer Work = ResourceDescriptorHeap[MeshletWorkUav];
+        const MeshletDispatch Dispatch = { 0, 1, 1, 0 };
+        Work.Store<MeshletDispatch>(0, Dispatch);
+    }
     if (Lane == 0)
         VisibleBits = 0;
     GroupMemoryBarrierWithGroupSync();

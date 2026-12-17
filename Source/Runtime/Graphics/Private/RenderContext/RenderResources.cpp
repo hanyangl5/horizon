@@ -704,12 +704,12 @@ GPUPipeline RenderContext::CreateGraphicsPipeline(const GraphicsPipelineDesc& In
     addPipeline(pRenderer, &Desc, &PipelineObject);
     ASSERT(PipelineObject);
     CommandSignature* DrawSignature = nullptr;
-    if (Input.indirectDrawId)
+    if (Input.IndirectConstantCount)
     {
         const uint32_t Constant = getDescriptorIndexFromName(RootSignatureValue, "RootConstant0");
         ASSERT(Constant != UINT32_MAX);
         IndirectArgumentDescriptor Arguments[] = {
-            { .Type = INDIRECT_CONSTANT, .index = Constant, .byteSize = sizeof(uint32_t) },
+            { .Type = INDIRECT_CONSTANT, .index = Constant, .byteSize = Input.IndirectConstantCount * uint32_t(sizeof(uint32_t)) },
             { .Type = INDIRECT_DRAW },
         };
         const CommandSignatureDesc Signature = { .pRootSignature = RootSignatureValue,

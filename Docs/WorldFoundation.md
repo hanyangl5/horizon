@@ -384,7 +384,7 @@ RenderMeshBatch (RenderMeshBatchID)  = RenderPrimitive × Submesh
 - **RenderInstance** 持 transform/bounds/identity。**当前每个 RenderPrimitive 恰好 1 个 RenderInstance**（一 Entity → 1 primitive + 1 instance + N 个 RenderMeshBatch，N=submesh 数）。
 - **RenderMeshBatch** 是 draw 模板（primitive × submesh），持本帧表内有效的 `GpuSubmeshRef` 和 resolve 后的 `GpuMaterialID`（descriptor 走 Asset Manager 间接表，不存 descriptor index）；draw 时按 primitive 的 instance range 展开。
 - lights、cameras 同为 RenderScene 顶层 sparse 索引 数组，分别使用 `RenderLightID`、`RenderCameraID` 和 active list。
-- 可见性**不**作为 CPU mask 存储——见下方 GPU-driven 预留；未来 GPU culling 输出的正是可见 (RenderInstance × RenderMeshBatch)（或 meshlet）列表。
+- GPU 按视图生成实例可见性位图和间接绘制命令，CPU 不回读可见列表。
 
 主要约束：
 
@@ -410,7 +410,8 @@ GPU 只压紧 indirect 命令。每条命令的 `DrawId` 仍指向原始 `GpuDra
 
 1. **instance 层已是一等公民**：transform 在 `RenderInstance`，索引关系为 `primitive → instance range → instanceIndices[] → RenderInstance`。当前每个 primitive 恰好一个 instance；多实例可以占用不连续索引，不改变 layout。
 2. **layout 支持稀疏 dirty，上传策略可换**：当前排序并合并 range 后批量拷贝；GPU scatter 是 profile 后的优化，不影响场景 buffer。
-3. **GPU 可见性与命令构建**。`FrustumCulling` 按 `RenderInstance` 槽位写入 `PrimitiveVisibility`，同一实例的子网格共用一个 bit。`BuildDrawCommands` 按材质类别和可见性筛选并压紧各列表，阴影列表跳过相机视锥测试。`DrawIndirect` 从 GPU 读取各列表的有效命令数。
+3. **GPU 可见性与命令构建**。每个视图由 `FrustumCulling` 按 `RenderInstance` 槽位写入 `PrimitiveVisibility`，同一实例的子网格共用一个 bit。`BuildDrawCommands` 按材质类别生成子网格命令或可见实例的 Meshlet 批次。阴影列表始终使用完整子网格，跳过相机视锥测试。
+4. **Meshlet 绘制**。`--meshlets` 烘焙的静态网格默认启用 `r.Meshlets`。`MeshletCulling` 通过 `DispatchIndirect` 对包围球做视锥测试，每个可见 Meshlet 追加一条命令。`VSIndirect` 用 `DrawId` 查实例和材质，用 `MeshletIndex` 查局部三角形和顶点映射。蒙皮网格、未烘焙 Meshlet 的资产以及 `r.Meshlets 0` 继续读取原索引缓冲。`r.Meshlets.ConeCulling` 默认为关，开启后仅对单面、非镜像且变换可逆的网格做法线锥剔除。
 
 ## Editor contract
 

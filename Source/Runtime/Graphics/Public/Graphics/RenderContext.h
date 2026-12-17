@@ -123,7 +123,7 @@ struct GraphicsPipelineDesc
     hz::Format            depthStencilFormat = hz::Format::UNDEFINED;
     PrimitiveTopology     topology = PRIMITIVE_TOPO_TRI_LIST;
     SampleCount           SampleCount = SAMPLE_COUNT_1;
-    bool                  indirectDrawId = false;
+    uint32_t              IndirectConstantCount = 0; // RootConstant0 values preceding each indirect DRAW.
     const char*           Name = nullptr;
 };
 

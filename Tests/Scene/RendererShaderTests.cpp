@@ -374,6 +374,7 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                     present[command.DrawId] = true;
                     EXPECT_EQ(command.VertexCount, drawData[command.DrawId].IndexCount);
                     EXPECT_EQ(command.InstanceCount, 1u);
+                    EXPECT_EQ(command.MeshletIndex, UINT32_MAX);
                     EXPECT_EQ(command.StartVertex, 0u);
                     EXPECT_EQ(command.StartInstance, 0u);
                 }
@@ -385,6 +386,184 @@ TEST_F(SceneAssetLoaderTest, RendererGpuCullingFillsFilteredDrawLists)
                     EXPECT_EQ(present[i], expected[stream] && drawData[i].IndexCount != 0) << "draw " << i;
                 }
             }
+        }
+    }
+}
+
+TEST_F(TypedAssetLiveTest, MeshletDrawsCullPerViewAndKeepIndexedShadows)
+{
+    writeTexture();
+    std::string text = kTypedScene;
+    text.replace(text.find("\"doubleSided\":true"), sizeof("\"doubleSided\":true") - 1, "\"doubleSided\":false");
+    writeScene(text.c_str());
+    writeGeometry(INDEX_TYPE_UINT32, true, true);
+    hz::SceneAsset asset;
+    ASSERT_TRUE(asset.Parse({ text.data(), (uint32_t)text.size() }));
+    hz::AssetCatalog catalog;
+    ASSERT_TRUE(catalog.AddScene(asset, "scene.sceneasset.json"));
+    hz::RenderContext context({ .pAppName = "MeshletDrawTest", .enableGpuValidation = true });
+    const VertexLayout layout = {
+        .bindings = { { .stride = 12 }, { .stride = 4 }, { .stride = 4 } },
+        .attribs = {
+            { .semantic = SEMANTIC_POSITION, .Format = hz::Format::R32G32B32_SFLOAT, .binding = 0 },
+            { .semantic = SEMANTIC_NORMAL, .Format = hz::Format::R32_UINT, .binding = 1 },
+            { .semantic = SEMANTIC_TEXCOORD0, .Format = hz::Format::R32_UINT, .binding = 2 },
+        },
+        .bindingCount = 3, .attribCount = 3,
+    };
+    hz::AssetLoaders loaders(context, { .vertexLayout = layout, .cookedDirectory = DirectoryOtherFiles });
+    hz::AssetManager assets(catalog, &context);
+    loaders.RegisterLoaders(assets);
+    const hz::AssetHandle root = assets.Request(asset.GetID());
+    Wait(assets, root);
+    ASSERT_EQ(assets.GetState(root), hz::AssetState::Ready);
+    hz::TypeRegistry types;
+    ASSERT_TRUE(types.RegisterBuiltins());
+    hz::World        world(types);
+    hz::RenderScene  scene(world, assets);
+    hz::GpuScene     gpu(scene, assets, context);
+    hz::MeshRenderer mesh = { .mesh = asset.GetMeshes().Data[0].id };
+    const hz::Entity entity = world.CreateEntity();
+    ASSERT_TRUE(world.SetComponent(entity, hz::SceneTypes::meshRenderer, &mesh));
+    const std::filesystem::path shaders =
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Source/Shaders/Renderer";
+    SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryShaderSources, shaders.string().c_str());
+    hz::GpuDrawList   draws(context);
+    FrustumCulling    culling(context);
+    BuildDrawCommands builder(context);
+    hz::GPUPipeline   pick =
+        context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "VSIndirect" },
+                                                                     { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "PickPS" } },
+                                                         .pFileName = "../../Editor/Shaders/InspectorGeometry.slang" },
+                                         .colorTargets = { { .Format = hz::Format::R32G32_UINT } },
+                                         .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount });
+    ASSERT_TRUE(pick.IsValid());
+    const char      source[] = R"hlsl(
+        cbuffer RootConstant0 { uint ids; uint result; };
+        [numthreads(1,1,1)] void CSMain() {
+            Texture2D<uint2> input = ResourceDescriptorHeap[ids];
+            RWStructuredBuffer<uint2> output = ResourceDescriptorHeap[result];
+            output[0] = input.Load(int3(16,16,0));
+        })hlsl";
+    hz::GPUPipeline sample = context.CreateComputePipeline(
+        { .shaderDesc = {
+              .stages = {
+                  { .stage = SHADER_STAGE_COMP, .pSource = source, .sourceSize = sizeof(source) - 1, .pEntryPoint = "CSMain" } } } });
+    hz::GPUSampler sampler = context.CreateSampler();
+    hz::GPUTexture ids = context.CreateTexture({ .Width = 32,
+                                                 .Height = 32,
+                                                 .Format = hz::Format::R32G32_UINT,
+                                                 .StartState = RESOURCE_STATE_RENDER_TARGET,
+                                                 .Descriptors = DESCRIPTOR_TYPE_TEXTURE,
+                                                 .GetRenderTarget = true });
+    hz::GPUBuffer  result = context.CreateBuffer({ .Size = 8,
+                                                   .ElementCount = 1,
+                                                   .StructStride = 8,
+                                                   .usage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                                   .StartState = RESOURCE_STATE_UNORDERED_ACCESS,
+                                                   .Descriptors = DESCRIPTOR_TYPE_RW_BUFFER });
+    struct Results
+    {
+        hz::RenderInstanceID    Pick;
+        uint32_t                Counts[3];
+        hz::IndirectDrawCommand Camera[TestMeshletCount];
+        hz::IndirectDrawCommand Shadow;
+    };
+    hz::GPUBuffer  readback = context.CreateBuffer({ .Size = sizeof(Results),
+                                                     .usage = RESOURCE_MEMORY_USAGE_GPU_TO_CPU,
+                                                     .StartState = RESOURCE_STATE_COPY_DEST,
+                                                     .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT });
+    // Test the tail batch, all meshlets, none, the indexed fallback, then the back and front of the cone.
+    const uint32_t expected[] = { 1, TestMeshletCount, 0, 1, 0, 1 };
+    for (uint32_t pass = 0; pass < TF_ARRAY_COUNT(expected); ++pass)
+    {
+        SCOPED_TRACE(pass);
+        ASSERT_TRUE(gpu.BeginFrame());
+        const hz::SceneView view = { .Scene = scene, .GpuScene = gpu, .Assets = assets };
+        draws.Prepare(view, pass != 3);
+        ASSERT_EQ(draws.GetCount(), 1u);
+        ASSERT_EQ(draws.HasMeshlets(), pass != 3);
+        FrameData camera = {};
+        if (pass == 1)
+        {
+            camera.ViewProjection = Matrix4::scale(Vector3(.2f, 1, 1));
+        }
+        if (pass == 2)
+        {
+            camera.ViewProjection = Matrix4::translation(Vector3(10, 0, 0));
+        }
+        if (pass == 5)
+        {
+            camera.Eye = Vector4(0, 0, 1, 1);
+        }
+        camera.InverseViewProjection = inverse(camera.ViewProjection);
+        hz::GPUBuffer    frame = context.CreateBuffer({ .Size = sizeof(camera),
+                                                        .ElementCount = 1,
+                                                        .StructStride = sizeof(camera),
+                                                        .pInitialData = &camera,
+                                                        .initialDataSize = sizeof(camera),
+                                                        .usage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                                        .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                                        .Descriptors = DESCRIPTOR_TYPE_BUFFER });
+        hz::CommandList& cmd = context.AcquireCommandList();
+        gpu.Upload(cmd);
+        culling.Execute(cmd, camera, view, draws);
+        builder.Execute(cmd, view, draws, { &frame, frame.GetSrvIndex() }, pass >= 4);
+        cmd.BeginRendering(
+            { .colorAttachments = { { .pTexture = &ids, .loadAction = LOAD_ACTION_CLEAR, .storeAction = STORE_ACTION_STORE } } });
+        cmd.SetViewport(0, 0, 32, 32);
+        cmd.SetScissor(0, 0, 32, 32);
+        cmd.SetPipeline(pick);
+        cmd.SetRootConstant(
+            { cmd.Read(frame), cmd.Read(gpu.GetBuffers().instances), cmd.Read(gpu.GetBuffers().materials), UINT32_MAX, sampler.GetIndex() },
+            GeometryBindingSlot);
+        cmd.SetRootConstant({ cmd.Read(draws.GetDrawData()) }, GeometryDrawSlot);
+        draws.DrawIndirect(cmd, draws.GetOpaqueList());
+        cmd.EndRendering();
+        cmd.SetPipeline(sample);
+        cmd.SetRootConstant({ cmd.Read(ids), cmd.Write(result) });
+        cmd.Dispatch(1);
+        cmd.CopyBuffer(readback, offsetof(Results, Pick), result, 0, 8);
+        cmd.CopyBuffer(readback, offsetof(Results, Counts), draws.GetDrawCounts(), 0, 12);
+        cmd.CopyBuffer(readback, offsetof(Results, Camera), draws.GetCommands(draws.GetOpaqueList()), 0, sizeof(Results::Camera));
+        cmd.CopyBuffer(readback, offsetof(Results, Shadow), draws.GetCommands(draws.GetShadowCasterList()), 0, sizeof(Results::Shadow));
+        const hz::SubmitHandle submission = context.Submit(cmd);
+        gpu.EndFrame(submission);
+        context.Wait(submission);
+        const Results& values = *(const Results*)readback.Get()->pCpuMappedAddress;
+        EXPECT_EQ(values.Counts[0], expected[pass]);
+        EXPECT_EQ(values.Counts[1], 0u);
+        EXPECT_EQ(values.Counts[2], 1u);
+        EXPECT_EQ(values.Shadow.MeshletIndex, UINT32_MAX);
+        EXPECT_EQ(values.Shadow.VertexCount, TestMeshletCount * 3);
+        if (pass == 0)
+        {
+            EXPECT_EQ(values.Camera[0].DrawId, 0u);
+            EXPECT_EQ(values.Camera[0].MeshletIndex, TestMeshletCount - 1);
+            EXPECT_EQ(values.Camera[0].VertexCount, 3u);
+        }
+        if (pass == 1)
+        {
+            bool seen[TestMeshletCount] = {};
+            for (const hz::IndirectDrawCommand& draw : values.Camera)
+            {
+                ASSERT_LT(draw.MeshletIndex, TestMeshletCount);
+                EXPECT_FALSE(seen[draw.MeshletIndex]);
+                seen[draw.MeshletIndex] = true;
+            }
+        }
+        if (pass == 3)
+        {
+            EXPECT_EQ(values.Camera[0].MeshletIndex, UINT32_MAX);
+            EXPECT_EQ(values.Camera[0].VertexCount, TestMeshletCount * 3);
+        }
+        if (!expected[pass])
+        {
+            EXPECT_EQ(values.Pick.generation, 0u);
+        }
+        else
+        {
+            EXPECT_EQ(values.Pick, scene.GetInstances().Data[draws.GetDraws().Data[0].Instance].id);
         }
     }
 }
@@ -524,7 +703,7 @@ TEST_F(TypedAssetLiveTest, RayTracingSceneUsesUnculledDrawIdsAndSharesGeometry)
         gpu.Upload(commands);
         draws.Prepare(view);
         culling.Execute(commands, camera, view, draws);
-        buildCommands.Execute(commands, draws);
+        buildCommands.Execute(commands, view, draws, {}, false);
         commands.CopyBuffer(readback, offsetof(Readback, OpaqueCount), draws.GetDrawCounts(),
                             draws.GetOpaqueList().index * sizeof(uint32_t), sizeof(uint32_t));
         rayScene.Update(commands, view, draws);
@@ -614,7 +793,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
                           { .Format = hz::Format::R8G8B8A8_UNORM },
                           { .Format = hz::Format::R8G8B8A8_UNORM },
                           { .Format = hz::Format::R8G8B8A8_UNORM } },
-        .indirectDrawId = true,
+        .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount,
     });
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
     ASSERT_TRUE(pipeline.IsValid());
@@ -646,31 +825,24 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     hz::GPUBuffer frame = input(&frameData, sizeof(frameData), sizeof(frameData));
     hz::GPUBuffer instanceBuffer = input(instances, sizeof(instances)), materialBuffer = input(materials, sizeof(materials));
     hz::GPUBuffer vertices = input(positions, sizeof(positions)), normal = input(normals, sizeof(normals)), uv = input(uvs, sizeof(uvs));
-    struct DrawData
-    {
-        uint32_t Instance, Material, MaterialId, AlphaMode, Positions, Normals, Texcoords, Indices;
-        uint32_t IndexStride, FirstIndex;
-        int32_t  VertexOffset;
-        uint32_t IndexCount;
-    };
-    DrawData drawData[2] = { { .Instance = 0,
-                               .Material = 0,
-                               .MaterialId = 17,
-                               .AlphaMode = 0,
-                               .Positions = vertices.GetSrvIndex(),
-                               .Normals = normal.GetSrvIndex(),
-                               .Texcoords = uv.GetSrvIndex(),
-                               .Indices = mesh->GetIndexBuffer().GetSrvIndex(),
-                               .IndexStride = 2,
-                               .FirstIndex = 0,
-                               .VertexOffset = 0,
-                               .IndexCount = 3 } };
+    hz::GpuDrawData drawData[2] = { { .Instance = 0,
+                                      .Material = 0,
+                                      .MaterialId = 17,
+                                      .Category = 0,
+                                      .Positions = vertices.GetSrvIndex(),
+                                      .Normals = normal.GetSrvIndex(),
+                                      .Texcoords = uv.GetSrvIndex(),
+                                      .Indices = mesh->GetIndexBuffer().GetSrvIndex(),
+                                      .IndexStride = 2,
+                                      .FirstIndex = 0,
+                                      .VertexOffset = 0,
+                                      .IndexCount = 3 } };
     drawData[1] = drawData[0];
     drawData[1].Instance = drawData[1].Material = 1;
     drawData[1].MaterialId = 39;
     hz::GPUBuffer draws = input(drawData, sizeof(drawData), sizeof(hz::GpuDrawData));
-    static_assert(sizeof(hz::IndirectDrawCommand) == 20);
-    const hz::IndirectDrawCommand arguments[] = { { 0, 3, 1, 0, 0 }, { 1, 3, 1, 0, 0 } };
+    const hz::IndirectDrawCommand arguments[] = { { .DrawId = 0, .VertexCount = 3, .InstanceCount = 1 },
+                                                  { .DrawId = 1, .VertexCount = 3, .InstanceCount = 1 } };
     hz::GPUBuffer     indirect = context.CreateBuffer({ .Size = sizeof(arguments),
                                                         .pInitialData = arguments,
                                                         .initialDataSize = sizeof(arguments),
@@ -757,7 +929,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
                                          .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                          .colorTargets = { { .Format = hz::Format::R32G32_UINT } },
                                          .depthStencilFormat = hz::Format::D24_UNORM_S8_UINT,
-                                         .indirectDrawId = true });
+                                         .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount });
     hz::GPUPipeline maskPipeline =
         context.CreateGraphicsPipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_VERT, .pEntryPoint = "MaskVS" },
                                                                      { .stage = SHADER_STAGE_FRAG, .pEntryPoint = "MaskPS" } },
@@ -766,7 +938,7 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
                                          .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                          .colorTargets = { { .Format = hz::Format::R8_UNORM } },
                                          .depthStencilFormat = hz::Format::D24_UNORM_S8_UINT,
-                                         .indirectDrawId = true });
+                                         .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount });
     ASSERT_TRUE(maskPipeline.IsValid());
     const std::filesystem::path editorShaders = shaders.parent_path().parent_path() / "Editor/Shaders";
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, editorShaders.string().c_str());
@@ -849,8 +1021,8 @@ TEST_F(TypedAssetLiveTest, IndirectDrawIdsSelectDistinctGeometryAndReadThreeUint
     hz::GPUTexture depth = context.CreateTexture({ .Width = 64, .Height = 64, .Format = hz::Format::D24_UNORM_S8_UINT,
                                                    .StartState = RESOURCE_STATE_DEPTH_WRITE, .GetRenderTarget = true });
     constants[0] = 1;
-    constants[1] = instances[1].primitive.index;
-    constants[2] = instances[1].primitive.generation;
+    constants[GeometrySelectionSlot] = instances[1].primitive.index;
+    constants[GeometrySelectionSlot + 1] = instances[1].primitive.generation;
     constants[4] = instanceBuffer.GetSrvIndex();
     constants[5] = materialBuffer.GetSrvIndex();
     for (float depthValue : { 1.0f, 0.0f })
@@ -1190,7 +1362,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     drawData[7] = drawData[5];
     drawData[7].Material = 2;
     hz::GPUBuffer materialBuffer = input(materials, sizeof(materials)), textureBuffer = input(textures, sizeof(textures));
-    hz::GPUBuffer drawBuffer = input(drawData, sizeof(drawData));
+    hz::GPUBuffer                     drawBuffer = input(drawData, sizeof(drawData), sizeof(hz::GpuDrawData));
     hz::AccelerationStructureGeometry geometry = { .pVertexBuffer = &vertices,
                                                    .pIndexBuffer = &indexBuffer,
                                                    .indexOffset = sizeof(uint16_t),
@@ -1502,7 +1674,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
     drawData[6] = drawData[5];
     drawData[6].Material = drawData[6].Category = 1;
     hz::GPUBuffer materialBuffer = input(materials, sizeof(materials)), textureBuffer = input(textures, sizeof(textures));
-    hz::GPUBuffer                     drawBuffer = input(drawData, sizeof(drawData));
+    hz::GPUBuffer                     drawBuffer = input(drawData, sizeof(drawData), sizeof(hz::GpuDrawData));
     hz::AccelerationStructureGeometry geometry = { .pVertexBuffer = &vertices,
                                                    .pIndexBuffer = &indexBuffer,
                                                    .vertexCount = 3,
@@ -1605,12 +1777,13 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
                                                          .pFileName = "Lighting/ShadowMap.slang" },
                                          .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                          .depthStencilFormat = hz::Format::D16_UNORM,
-                                         .indirectDrawId = true });
+                                         .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount });
     SetResourceDirectoryPath(&fileSystem, MountProject, DirectoryOtherFiles, directory.string().c_str());
     ASSERT_TRUE(raster.IsValid());
     const hz::RenderInstance identity;
     hz::GPUBuffer            instanceBuffer = input(&identity, sizeof(identity));
-    const uint32_t           arguments[2][5] = { { 5, 3, 1, 0, 0 }, { 6, 3, 1, 0, 0 } };
+    const hz::IndirectDrawCommand arguments[] = { { .DrawId = 5, .VertexCount = 3, .InstanceCount = 1 },
+                                                  { .DrawId = 6, .VertexCount = 3, .InstanceCount = 1 } };
     hz::GPUBuffer            indirect = context.CreateBuffer({ .Size = sizeof(arguments),
                                                                .pInitialData = arguments,
                                                                .initialDataSize = sizeof(arguments),
@@ -1648,7 +1821,7 @@ TEST_F(SceneAssetLoaderTest, CookbookRayShadowRejectsMaskedAlphaAndKeepsOpaqueOc
         commands.SetRootConstant({ 0, 0, 0, frame.GetSrvIndex(), instanceBuffer.GetSrvIndex(), materialBuffer.GetSrvIndex(),
                                    textureBuffer.GetSrvIndex(), sampler.GetIndex() });
         commands.SetRootConstant({ drawBuffer.GetSrvIndex() }, 11);
-        commands.DrawIndirect(indirect, scenario ? 20 : 0, 1);
+        commands.DrawIndirect(indirect, scenario ? sizeof(arguments[0]) : 0, 1);
         commands.EndRendering();
         commands.SetPipeline(reader);
         commands.SetRootConstant({ shadowDepth.GetSrvIndex(), output.GetUavIndex(), 0 });

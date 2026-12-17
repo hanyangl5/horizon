@@ -42,6 +42,7 @@ struct MeshDraw
     IndirectDrawIndexArguments arguments;
     MeshBounds                 bounds;
     MeshVertexRange            vertices;
+    MeshletRange               Meshlets;
 };
 
 class AssetGeometry
@@ -50,6 +51,10 @@ public:
     AssetGeometry(AssetLoadersData& Owner, const char* File);
     ~AssetGeometry()
     {
+        if (MeshletUpload)
+        {
+            removeResource(MeshletUpload);
+        }
         removeResource(pUpload);
         if (pShadow)
         {
@@ -60,13 +65,14 @@ public:
     void            Release();
     AssetLoadStatus poll();
     bool            buildBounds();
+    bool            PrepareMeshlets();
     static void     decodeBounds(void* User, uint64_t)
     {
         AssetGeometry& GeometryValue = *(AssetGeometry*)User;
         const bool     Success = GeometryValue.buildBounds();
         if (!Success)
         {
-            LOGF(Error, "Invalid Mesh positions or Draw ranges in '%s'", GeometryValue.pPath);
+            LOGF(Error, "Invalid mesh positions, draw ranges or meshlets in '%s'", GeometryValue.pPath);
         }
         tfrg_atomic32_store_release(&GeometryValue.status, (uint32_t)(Success ? AssetLoadStatus::Succeeded : AssetLoadStatus::Failed));
     }
@@ -82,6 +88,10 @@ public:
     bool              adopted = false;
     tfrg_atomic32_t   status = (uint32_t)AssetLoadStatus::Pending;
     GPUBuffer         indexBuffer;
+    GPUBuffer         MeshletBuffer;
+    Buffer*           MeshletUpload = nullptr;
+    uint32_t          MeshletBoundsOffset = 0;
+    uint32_t          MeshletBytes = 0;
     // Indexed by layout binding; a binding the file lacks keeps an invalid buffer and a zero stride.
     GPUBuffer         vertexBuffers[MAX_VERTEX_BINDINGS];
     uint32_t          vertexStrides[MAX_VERTEX_BINDINGS] = {};
@@ -501,8 +511,71 @@ bool AssetGeometry::buildBounds()
         }
         Draw.vertices.Count = LastVertex - Draw.vertices.first + 1;
     }
-    return true;
+    return !pUpload->meshlets.meshletCount || PrepareMeshlets();
 }
+
+bool AssetGeometry::PrepareMeshlets()
+{
+    // The cooker concatenates meshlets in draw order. Recover the ranges once without changing the file format.
+    const GeometryMeshlets& Data = pUpload->meshlets;
+    static_assert(sizeof(Meshlet) == 16 && sizeof(MeshletData) == 44);
+    const uint64_t Vertices = Data.meshletCount * (sizeof(Meshlet) + sizeof(MeshletData));
+    const uint64_t Triangles = Vertices + Data.vertexCount * sizeof(uint32_t);
+    const uint64_t Bytes = Triangles + Data.triangleCount;
+    if (Bytes > UINT32_MAX || Bytes % sizeof(uint32_t))
+    {
+        return false;
+    }
+    MeshletBoundsOffset = uint32_t(Data.meshletCount * sizeof(Meshlet));
+    MeshletBytes = uint32_t(Bytes);
+    uint32_t Next = 0;
+    for (MeshDraw& Draw : draws)
+    {
+        Draw.Meshlets.First = Next;
+        uint32_t Remaining = Draw.arguments.indexCount;
+        while (Remaining)
+        {
+            if (Next >= Data.meshletCount)
+            {
+                return false;
+            }
+            const MeshletData& Bounds = Data.meshletsData[Next];
+            if (!isfinite(Bounds.radius) || Bounds.radius < 0 || !isfinite(Bounds.center.x) || !isfinite(Bounds.center.y) ||
+                !isfinite(Bounds.center.z))
+            {
+                return false;
+            }
+            Meshlet& M = Data.meshlets[Next++];
+            if (!M.triangleCount || M.triangleCount > 512 || M.triangleCount * 3 > Remaining ||
+                uint64_t(M.triangleOffset) + M.triangleCount * 3 > Data.triangleCount ||
+                uint64_t(M.vertexOffset) + M.vertexCount > Data.vertexCount || !M.vertexCount || M.vertexCount > 255)
+            {
+                return false;
+            }
+            for (uint32_t I = 0; I < M.vertexCount; ++I)
+            {
+                if (Data.vertices[M.vertexOffset + I] - Draw.vertices.first >= Draw.vertices.Count)
+                {
+                    return false;
+                }
+            }
+            for (uint32_t I = 0; I < M.triangleCount * 3; ++I)
+            {
+                if (Data.triangles[M.triangleOffset + I] >= M.vertexCount)
+                {
+                    return false;
+                }
+            }
+            Remaining -= M.triangleCount * 3;
+            // The loader owns one contiguous allocation. Make both offsets byte addresses in its raw GPU copy.
+            M.vertexOffset = uint32_t(Vertices + M.vertexOffset * sizeof(uint32_t));
+            M.triangleOffset += uint32_t(Triangles);
+        }
+        Draw.Meshlets.Count = Next - Draw.Meshlets.First;
+    }
+    return Next == Data.meshletCount;
+}
+
 AssetLoadStatus AssetGeometry::poll()
 {
     if (adopted)
@@ -527,6 +600,29 @@ AssetLoadStatus AssetGeometry::poll()
     if (Result != AssetLoadStatus::Succeeded)
     {
         return Result;
+    }
+    if (MeshletBytes)
+    {
+        if (!MeshletUpload)
+        {
+            BufferLoadDesc Load = { .ppBuffer = &MeshletUpload,
+                                    .Data = pUpload->meshlets.meshlets,
+                                    .desc = { .Size = MeshletBytes,
+                                              .ElementCount = MeshletBytes / uint32_t(sizeof(uint32_t)),
+                                              .Name = "Scene.Meshlets",
+                                              .MemoryUsage = RESOURCE_MEMORY_USAGE_GPU_ONLY,
+                                              .QueueType = QUEUE_TYPE_GRAPHICS,
+                                              .StartState = RESOURCE_STATE_SHADER_RESOURCE,
+                                              .Descriptors = DESCRIPTOR_TYPE_BUFFER_RAW } };
+            addResource(&Load, &token);
+            if (!MeshletUpload)
+            {
+                LOGF(Error, "Meshlet upload failed: '%s'", pPath);
+                return AssetLoadStatus::Failed;
+            }
+            return AssetLoadStatus::Pending;
+        }
+        MeshletBuffer = SceneResourceAccess::take(&owner.context, MeshletUpload, RESOURCE_STATE_SHADER_RESOURCE);
     }
     indexType = (IndexType)pUpload->indexType;
     vertexBufferCount = owner.vertexBindingCount;
@@ -581,6 +677,12 @@ const SceneAssetMesh& MeshAsset::GetDescription() const
     return pSource->scene.GetMeshes().Data[index];
 }
 const GPUBuffer& MeshAsset::GetIndexBuffer() const { return pGeometry->indexBuffer; }
+const GPUBuffer& MeshAsset::GetMeshletBuffer() const { return pGeometry->MeshletBuffer; }
+uint32_t         MeshAsset::GetMeshletBoundsOffset() const { return pGeometry->MeshletBoundsOffset; }
+MeshletRange     MeshAsset::GetMeshlets(uint32_t Submesh) const
+{
+    return pGeometry->draws[GetDescription().submeshes.Data[Submesh].Draw].Meshlets;
+}
 const GPUBuffer& MeshAsset::GetVertexBuffer(uint32_t Binding) const
 {
     ASSERT(Binding < pGeometry->vertexBufferCount);

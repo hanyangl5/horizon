@@ -5050,6 +5050,13 @@ static UploadFunctionResult loadGeometryCustomMeshFormat(Renderer* pRenderer, Co
 
     if (geom->meshlets.meshletCount)
     {
+        // Each meshlet has at least one triangle and the triangle byte stream is padded per meshlet.
+        if (geom->meshlets.meshletCount > geom->indexCount / 3 || geom->meshlets.vertexCount > geom->indexCount ||
+            geom->meshlets.triangleCount > geom->indexCount + 3 * geom->meshlets.meshletCount)
+        {
+            LOGF(Error, "Invalid meshlet stream sizes in '%s'", pDesc->pFileName);
+            return UPLOAD_FUNCTION_RESULT_INVALID_REQUEST;
+        }
         uint64_t meshlets_size = geom->meshlets.meshletCount * sizeof *geom->meshlets.meshlets;
         uint64_t meshlets_data_size = geom->meshlets.meshletCount * sizeof *geom->meshlets.meshletsData;
         uint64_t vertices_size = geom->meshlets.vertexCount * sizeof *geom->meshlets.vertices;

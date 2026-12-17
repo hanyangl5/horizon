@@ -26,7 +26,7 @@ ShadowMap::ShadowMap(hz::RenderContext& Context)
                                                                 .frontFace = FRONT_FACE_CCW },
                                                 .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                                 .depthStencilFormat = DepthFormat,
-                                                .indirectDrawId = true,
+                                                .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount,
                                                 .Name = "Renderer.ShadowMap" });
     ShadowComparisonSampler = Context.CreateSampler(
         { .AddressU = ADDRESS_MODE_CLAMP_TO_EDGE, .AddressV = ADDRESS_MODE_CLAMP_TO_EDGE, .CompareFunc = CMP_LEQUAL });
@@ -37,8 +37,7 @@ ShadowMap::ShadowMap(hz::RenderContext& Context)
 // Slots 0..7 of the RootConstant0 block shared with Geometry.slang.
 struct ShadowBindingConstants
 {
-    uint32_t InstanceIndex = 0;
-    uint32_t MaterialIndex = 0;
+    uint32_t DrawKey[2] = {};
     uint32_t MaterialId = 0;
     uint32_t FrameDataSrv;
     uint32_t InstancesSrv;

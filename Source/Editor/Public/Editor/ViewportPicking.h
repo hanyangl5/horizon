@@ -10,6 +10,7 @@ struct ViewportGeometry
     hz::Format  DepthFormat;
     uint32_t    BindingSlot;
     uint32_t    DrawSlot;
+    uint32_t    SelectionSlot;
 };
 
 class ViewportPicking

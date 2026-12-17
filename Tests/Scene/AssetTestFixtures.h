@@ -264,32 +264,50 @@ protected:
         EXPECT_EQ(WriteToStream(&stream, text, strlen(text)), strlen(text));
         CloseStream(&stream);
     }
-    void writeGeometry(IndexType indexType = INDEX_TYPE_UINT16, bool rendererLayout = false)
+    // Only the last meshlet in the partially filled second batch covers the center.
+    static constexpr uint32_t TestMeshletCount = 65;
+
+    void writeGeometry(IndexType indexType = INDEX_TYPE_UINT16, bool rendererLayout = false, bool meshlets = false)
     {
         Geometry geometry = {};
         geometry.drawArgCount = 1;
-        geometry.indexCount = 3;
-        geometry.vertexCount = 3;
+        geometry.indexCount = meshlets ? TestMeshletCount * 3 : 3;
+        geometry.vertexCount = meshlets ? 6 : 3;
+        if (meshlets)
+        {
+            ASSERT_EQ(indexType, INDEX_TYPE_UINT32);
+            ASSERT_TRUE(rendererLayout);
+            geometry.meshlets.meshletCount = TestMeshletCount;
+            geometry.meshlets.vertexCount = geometry.indexCount;
+            geometry.meshlets.triangleCount = TestMeshletCount * 4;
+        }
         geometry.indexType = indexType;
-        const IndirectDrawIndexArguments Draw = { .indexCount = 3, .instanceCount = 1 };
+        const IndirectDrawIndexArguments Draw = { .indexCount = geometry.indexCount, .instanceCount = 1 };
         const GeometryData               data = {};
         GeometryData::ShadowData         shadow = {};
         shadow.vertexStrides[SEMANTIC_POSITION] = 12;
-        shadow.attributeCount[SEMANTIC_POSITION] = 3;
+        shadow.attributeCount[SEMANTIC_POSITION] = geometry.vertexCount;
         if (rendererLayout)
         {
             shadow.vertexStrides[SEMANTIC_NORMAL] = shadow.vertexStrides[SEMANTIC_TEXCOORD0] = 4;
-            shadow.attributeCount[SEMANTIC_NORMAL] = shadow.attributeCount[SEMANTIC_TEXCOORD0] = 3;
+            shadow.attributeCount[SEMANTIC_NORMAL] = shadow.attributeCount[SEMANTIC_TEXCOORD0] = geometry.vertexCount;
         }
         const uint32_t normals[] = { 0x80008000, 0x80008000, 0x80008000 }, uvs[] = { 0, 0, 0 };
         const uint16_t indices16[] = { 0, 1, 2 };
-        const uint32_t indices32[] = { 0, 1, 2 };
+        uint32_t       indices32[TestMeshletCount * 3] = { 0, 1, 2 };
+        if (meshlets)
+        {
+            for (uint32_t i = 0; i < geometry.indexCount; ++i)
+            {
+                indices32[i] = i % 3 + (i >= geometry.indexCount - 3 ? 3 : 0);
+            }
+        }
         const void*    pIndices = indexType == INDEX_TYPE_UINT16 ? (const void*)indices16 : indices32;
-        const uint32_t indexBytes = indexType == INDEX_TYPE_UINT16 ? sizeof(indices16) : sizeof(indices32);
+        const uint32_t indexBytes = indexType == INDEX_TYPE_UINT16 ? sizeof(indices16) : geometry.indexCount * 4;
         const float    positions[] = { -1, 2, 3, 4, -5, 6, 0, 1, -2 };
         const uint32_t geometrySize = sizeof(geometry) + sizeof(Draw);
         const uint32_t dataSize = sizeof(data);
-        const uint32_t shadowSize = sizeof(shadow) + indexBytes + sizeof(positions) + (rendererLayout ? sizeof(normals) + sizeof(uvs) : 0);
+        const uint32_t shadowSize = sizeof(shadow) + indexBytes + geometry.vertexCount * (rendererLayout ? 20 : 12);
         FileStream     stream = {};
         ASSERT_TRUE(OpenStreamFromPath(DirectoryOtherFiles, "scene.bin", FileModeWrite, &stream));
         WriteToStream(&stream, GEOMETRY_FILE_MAGIC_STR, sizeof(GEOMETRY_FILE_MAGIC_STR));
@@ -303,11 +321,47 @@ protected:
         WriteToStream(&stream, &shadowSize, sizeof(shadowSize));
         WriteToStream(&stream, &shadow, sizeof(shadow));
         WriteToStream(&stream, pIndices, indexBytes);
-        WriteToStream(&stream, positions, sizeof(positions));
+        if (meshlets)
+        {
+            const float vertices[] = { 3.5f, -.5f, .5f, 4.5f, -.5f, .5f, 4, .5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, .5f, 0, .5f, .5f };
+            WriteToStream(&stream, vertices, sizeof(vertices));
+        }
+        else
+        {
+            WriteToStream(&stream, positions, sizeof(positions));
+        }
         if (rendererLayout)
         {
-            WriteToStream(&stream, normals, sizeof(normals));
-            WriteToStream(&stream, uvs, sizeof(uvs));
+            for (uint32_t i = 0; i < geometry.vertexCount; i += 3)
+            {
+                WriteToStream(&stream, normals, sizeof(normals));
+            }
+            for (uint32_t i = 0; i < geometry.vertexCount; i += 3)
+            {
+                WriteToStream(&stream, uvs, sizeof(uvs));
+            }
+        }
+        if (meshlets)
+        {
+            Meshlet     headers[TestMeshletCount];
+            MeshletData bounds[TestMeshletCount];
+            uint32_t    remap[TestMeshletCount * 3];
+            uint8_t     triangles[TestMeshletCount][4] = {};
+            for (uint32_t i = 0; i < TestMeshletCount; ++i)
+            {
+                headers[i] = { i * 3, i * 4, 3, 1 };
+                const float x = i == TestMeshletCount - 1 ? 0.f : 4.f;
+                bounds[i] = { .center = { x, 0.f, .5f }, .radius = .71f, .coneApex = { x, 0.f, .5f }, .coneAxis = { 0.f, 0.f, 1.f } };
+                for (uint32_t j = 0; j < 3; ++j)
+                {
+                    triangles[i][j] = uint8_t((j + 2) % 3);
+                    remap[i * 3 + triangles[i][j]] = indices32[i * 3 + j];
+                }
+            }
+            WriteToStream(&stream, headers, sizeof(headers));
+            WriteToStream(&stream, bounds, sizeof(bounds));
+            WriteToStream(&stream, remap, sizeof(remap));
+            WriteToStream(&stream, triangles, sizeof(triangles));
         }
         CloseStream(&stream);
     }

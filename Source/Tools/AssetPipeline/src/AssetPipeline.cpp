@@ -1215,7 +1215,7 @@ bool ProcessGLTF(AssetPipelineParams* assetParams, ProcessGLTFParams* glTFParams
                         break;
                     }
 
-                    if (!pos_attr || pos_attr->data->stride != 12)
+                    if (!pos_attr || geomData->pShadow->vertexStrides[SEMANTIC_POSITION] != sizeof(float3))
                     {
                         LOGF(Error, "Cannot create meshlet when positions attribute is missing or layout is not float3.");
                         error = true;
@@ -1223,7 +1223,7 @@ bool ProcessGLTF(AssetPipelineParams* assetParams, ProcessGLTFParams* glTFParams
                     }
 
                     float3* positions =
-                        (float3*)((uint8_t*)geomData->pShadow->pAttributes[SEMANTIC_POSITION] + vertexCount * pos_attr->data->stride);
+                        (float3*)((uint8_t*)geomData->pShadow->pAttributes[SEMANTIC_POSITION] + vertexCount * sizeof(float3));
 
                     const uint64_t maxVertices = (uint64_t)glTFParams->mNumMaxVertices;
                     const uint64_t maxTriangles = (uint64_t)glTFParams->mNumMaxTriangles;
@@ -1236,9 +1236,9 @@ bool ProcessGLTF(AssetPipelineParams* assetParams, ProcessGLTFParams* glTFParams
                     uint*        meshletVertices = NULL;
                     uint8_t*     meshletTriangles = NULL;
 
-                    buildMeshlets((uint32_t*)geomData->pShadow->pIndices + indexCount, primitiveIndexCount, positions,
-                                  pos_attr->data->count, pos_attr->data->stride, maxVertices, maxTriangles, coneWeight, &meshletVertices,
-                                  &meshletTriangles, &subMeshlets, &meshletsData);
+                    buildMeshlets((uint32_t*)geomData->pShadow->pIndices + indexCount, primitiveIndexCount, positions, optimizedVertexCount,
+                                  sizeof(float3), maxVertices, maxTriangles, coneWeight, &meshletVertices, &meshletTriangles, &subMeshlets,
+                                  &meshletsData);
 
                     arrsetlen(geom->meshlets.vertices, geom->meshlets.vertexCount + arrlenu(meshletVertices));
                     for (uint64_t index_id = 0; index_id < arrlenu(meshletVertices); ++index_id)
@@ -1434,25 +1434,21 @@ int AssetPipelineRun(AssetPipelineParams* assetParams)
                 processMeshlets = true;
             else if (strcmp(assetParams->mFlags[i], "--meshletnumvertices") == 0)
             {
-                i++;
                 processMeshlets = true;
-                numMeshletVertices = (uint32_t)atoi(assetParams->mFlags[i]);
-
-                if (numMeshletVertices <= 0 || numMeshletVertices > 255)
+                numMeshletVertices = ++i < assetParams->mFlagsCount ? atoi(assetParams->mFlags[i]) : 0;
+                if (numMeshletVertices < 3 || numMeshletVertices > 255)
                 {
-                    LOGF(Error, "Maximum number of vertices in a meshlet should be larger than 0 and smaller than 256.");
+                    LOGF(Error, "Meshlet vertex limit must be in [3, 255].");
                     error = true;
                 }
             }
             else if (strcmp(assetParams->mFlags[i], "--meshletnumtriangles") == 0)
             {
-                i++;
                 processMeshlets = true;
-                numMeshletTriangles = (uint32_t)atoi(assetParams->mFlags[i]);
-
-                if (numMeshletTriangles <= 0 || numMeshletTriangles > 512)
+                numMeshletTriangles = ++i < assetParams->mFlagsCount ? atoi(assetParams->mFlags[i]) : 0;
+                if (numMeshletTriangles < 4 || numMeshletTriangles > 512 || numMeshletTriangles % 4)
                 {
-                    LOGF(Error, "Maximum number of triangles in a meshlet should be larger than 0 and smaller than 513.");
+                    LOGF(Error, "Meshlet triangle limit must be a multiple of 4 in [4, 512].");
                     error = true;
                 }
             }
@@ -1514,7 +1510,7 @@ int AssetPipelineRun(AssetPipelineParams* assetParams)
     return 0;
 }
 
-bool ensureSceneGltfCooked(ResourceDirectory sourceDirectory, const char* pSourceFile, ResourceDirectory outputDirectory)
+bool ensureSceneGltfCooked(ResourceDirectory sourceDirectory, const char* pSourceFile, ResourceDirectory outputDirectory, bool meshlets)
 {
     if (!pSourceFile || !pSourceFile[0] || sourceDirectory == outputDirectory ||
         strcmp(GetResourceDirectory(sourceDirectory), GetResourceDirectory(outputDirectory)) == 0)
@@ -1529,6 +1525,10 @@ bool ensureSceneGltfCooked(ResourceDirectory sourceDirectory, const char* pSourc
     params.mPathMode = PROCESS_MODE_FILE;
     params.mRDInput = sourceDirectory;
     params.mRDOutput = outputDirectory;
+    if (meshlets)
+    {
+        params.mFlags[params.mFlagsCount++] = "--meshlets";
+    }
     if (!MakeDirectory(outputDirectory, "", true) || AssetPipelineRun(&params) != 0)
     {
         LOGF(Error, "Failed to cook %s", pSourceFile);

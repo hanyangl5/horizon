@@ -24,6 +24,10 @@ struct GpuDrawData
     uint FirstIndex;
     int  VertexOffset;
     uint IndexCount;
+    uint MeshletSrv;
+    uint MeshletBoundsOffset;
+    uint FirstMeshlet;
+    uint MeshletCount;
 };
 
 // Matches hz::RenderInstance. Culling only reads Bounds; the leading fields keep the layout intact.

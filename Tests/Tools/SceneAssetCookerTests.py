@@ -250,7 +250,8 @@ def nonindexed_geometry_regression(executable, work, albedo):
         shadow = data[offset + 4:offset + 4 + shadow_size]
         # Current GeometryTF ABI: 19 semantics, followed by stride/count arrays and index data.
         indices = struct.unpack_from('<' + ('H' if index_type == 1 else 'I') * index_count, shadow, 312)
-        return index_type, index_count, vertex_count, draws, indices, shadow[160:], data[offset + 4 + shadow_size:]
+        meshlet_count, remap_count = struct.unpack_from('<Q16xQ', header, 216)
+        return index_type, index_count, vertex_count, draws, indices, shadow[160:], data[offset + 4 + shadow_size:], meshlet_count, remap_count
 
     def cook(document, flags):
         source.write_text(json.dumps(document), encoding='utf-8')
@@ -281,8 +282,26 @@ def nonindexed_geometry_regression(executable, work, albedo):
                 attributes=dict(POSITION=position, NORMAL=normal, TEXCOORD_0=uv), indices=indices, material=0)])],
                 buffers=[dict(byteLength=len(data), uri='data:application/octet-stream;base64,' + base64.b64encode(data).decode())],
                 bufferViews=views, accessors=accessors)
-        for flags in ([], ['--optimize'], ['--meshlets']):
+        for flags in ([], ['--optimize'], ['--meshlets'], ['--optimize', '--meshlets']):
             indexed = cook(document, flags)
+            if '--meshlets' in flags:
+                # Decode the same per-draw ranges and local byte indices as the runtime.
+                payload, meshlet_count, remap_count = indexed[6:]
+                vertices = meshlet_count * (16 + 44)
+                triangles = vertices + remap_count * 4
+                first = 0
+                for count, _, start, _, _ in indexed[3]:
+                    decoded = []
+                    while len(decoded) < count:
+                        assert first < meshlet_count
+                        v, t, nv, nt = struct.unpack_from('<4I', payload, first * 16)
+                        remap = struct.unpack_from(f'<{nv}I', payload, vertices + 4 * v)
+                        assert 0 < nt <= 256 and 0 < nv <= 128
+                        decoded.extend(remap[i] for i in payload[triangles + t:triangles + t + nt * 3])
+                        first += 1
+                    expected = indexed[4][start:start + count]
+                    assert sorted(zip(*[iter(decoded)] * 3)) == sorted(zip(*[iter(expected)] * 3))
+                assert first == meshlet_count
             if not flags:
                 assert indexed[0] == (0 if wide else 1)
                 assert indexed[1] == indexed[2] == (65538 if wide else 9)

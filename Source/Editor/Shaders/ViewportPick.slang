@@ -19,13 +19,15 @@ RenderInstance GetPickInstance()
 {
     StructuredBuffer<GpuDrawData> Draws = ResourceDescriptorHeap[DrawsSrv];
     ByteAddressBuffer Instances = ResourceDescriptorHeap[InstancesSrv];
-    return Instances.Load<RenderInstance>(Draws[InstanceIndex].Instance * sizeof(RenderInstance));
+    return Instances.Load<RenderInstance>(Draws[DrawKey.x].Instance * sizeof(RenderInstance));
 }
 
 PSInput MaskVS(uint VertexId : SV_VertexID)
 {
     PSInput Output = VSIndirect(VertexId);
-    Output.MaterialData.y = uint(all(GetPickInstance().Primitive == uint2(MaterialIndex, MaterialId)));
+    // The direct vertex stream slots are unused by VSIndirect and survive the per-command root constants.
+    const uint2 SelectedPrimitive = uint2(PositionsSrv, NormalsSrv);
+    Output.MaterialData.y = uint(all(GetPickInstance().Primitive == SelectedPrimitive));
     return Output;
 }
 

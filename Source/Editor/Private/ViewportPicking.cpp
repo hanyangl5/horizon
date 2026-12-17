@@ -23,7 +23,7 @@ void ViewportPicking::PreparePicking()
                                                     .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                                     .colorTargets = { { .Format = hz::Format::R32G32_UINT } },
                                                     .depthStencilFormat = Geometry.DepthFormat,
-                                                    .indirectDrawId = true,
+                                                    .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount,
                                                     .Name = "Renderer.Pick" });
     PickReadPipeline =
         Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "CSMain" } },
@@ -124,7 +124,7 @@ void ViewportPicking::PrepareOutline(const hz::GPUTexture& Backbuffer)
                                              .Depth = { .depthTest = true, .depthWrite = true, .depthFunc = CMP_LEQUAL },
                                              .colorTargets = { { .Format = hz::Format::R8_UNORM } },
                                              .depthStencilFormat = Geometry.DepthFormat,
-                                             .indirectDrawId = true,
+                                             .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount,
                                              .Name = "Inspector.SelectionMask" });
         ASSERT(MaskPipeline.IsValid());
     }
@@ -186,7 +186,7 @@ void ViewportPicking::DrawIds(hz::CommandList& Cmd, hz::BufferSrv Frame, const h
         const hz::GpuSceneBuffers& Gpu = View.GpuScene.GetBuffers();
         if (Selected.IsValid())
         {
-            Cmd.SetRootConstant({ Selected.index, Selected.generation }, 1);
+            Cmd.SetRootConstant({ Selected.index, Selected.generation }, Geometry.SelectionSlot);
         }
         Cmd.SetRootConstant(
             { Cmd.Read(Frame), Cmd.Read(Gpu.instances), Cmd.Read(Gpu.materials), UINT32_MAX, Sampler.GetIndex() },

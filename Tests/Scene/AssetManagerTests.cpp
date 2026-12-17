@@ -2146,6 +2146,20 @@ TEST_F(TypedAssetLiveTest, RejectsBrokenGeometryAndMismatchedSubassetsAndCancels
         Wait(assetManager, mesh);
         EXPECT_EQ(assetManager.GetError(mesh), hz::AssetError::UploadFailed) << offset;
     }
+    // A local triangle index outside its meshlet must never reach programmable vertex fetch.
+    writeGeometry(INDEX_TYPE_UINT32, true, true);
+    {
+        std::fstream file(directory / "scene.bin", std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(-2, std::ios::end);
+        file.put(char(3));
+        file.close();
+        hz::AssetManager assetManager(catalog);
+        loaders.RegisterLoaders(assetManager);
+        const hz::AssetHandle mesh = assetManager.Request(scene.GetMeshes().Data[0].id);
+        Wait(assetManager, mesh);
+        EXPECT_EQ(assetManager.GetState(mesh), hz::AssetState::Failed);
+        EXPECT_EQ(assetManager.GetMesh(mesh), nullptr);
+    }
     writeGeometry((IndexType)2);
     {
         hz::AssetManager assetManager(catalog);

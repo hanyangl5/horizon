@@ -6,8 +6,7 @@
 // Mirrors the RootConstant0 block shared by the Transparency.slang entry points.
 struct TransparencyConstants
 {
-    uint32_t InstanceIndex = 0;
-    uint32_t MaterialIndex = 0;
+    uint32_t DrawKey[2] = {};
     uint32_t MaterialId = 0;
     uint32_t FrameDataSrv = UINT32_MAX;
     uint32_t InstancesSrv = UINT32_MAX;
@@ -50,7 +49,7 @@ Transparency::Transparency(hz::RenderContext& Context, hz::Format DepthFormat)
                                                          .pFileName = "Geometry/Transparency.slang" },
                                          .Depth = { .depthTest = true, .depthWrite = false, .depthFunc = CMP_LEQUAL },
                                          .depthStencilFormat = DepthFormat,
-                                         .indirectDrawId = true,
+                                         .IndirectConstantCount = hz::IndirectDrawCommand::ConstantCount,
                                          .Name = "Renderer.OIT.Gather" });
     ResolvePipeline =
         Context.CreateComputePipeline({ .shaderDesc = { .stages = { { .stage = SHADER_STAGE_COMP, .pEntryPoint = "ResolveMain" } },

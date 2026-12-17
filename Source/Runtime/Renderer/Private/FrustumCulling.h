@@ -24,6 +24,7 @@ struct CullingConstants
     uint32_t       DrawListCount = 0;
     uint32_t       CullingEnabled = 0;
     uint32_t       GroupsX = 1;
+    uint32_t       MeshletWorkUav = UINT32_MAX;
     CullingFrustum ViewFrustum = {};
 };
 static_assert(sizeof(CullingConstants) == 64 * sizeof(uint32_t));
@@ -40,6 +41,7 @@ struct BuildDrawConstants
     uint32_t DrawCount;
     uint32_t DrawListCount;
     uint32_t GroupsX;
+    uint32_t MeshletWorkUav = UINT32_MAX;
 };
 
 class FrustumCulling
@@ -57,8 +59,9 @@ class BuildDrawCommands
 {
 public:
     explicit BuildDrawCommands(hz::RenderContext& Context);
-    void Execute(hz::CommandList& Commands, const hz::GpuDrawList& Draws);
+    void Execute(hz::CommandList& Commands, const hz::SceneView& View, const hz::GpuDrawList& Draws, hz::BufferSrv Frame, bool ConeCulling);
 
 private:
     hz::GPUPipeline Pipeline;
+    hz::GPUPipeline MeshletPipeline;
 };

@@ -12,6 +12,7 @@ enum class RenderCategory : uint32_t
     Opaque,
     Masked,
     Blended,
+    Count,
 };
 static_assert((uint32_t)RenderCategory::Opaque == (uint32_t)MaterialAlphaMode::Opaque &&
               (uint32_t)RenderCategory::Masked == (uint32_t)MaterialAlphaMode::Mask &&
@@ -33,20 +34,25 @@ struct GpuDrawData
     uint32_t FirstIndex;
     int32_t  VertexOffset;
     uint32_t IndexCount;
+    uint32_t MeshletSrv = UINT32_MAX;
+    uint32_t MeshletBoundsOffset = 0;
+    uint32_t FirstMeshlet = 0;
+    uint32_t MeshletCount = 0;
 };
+static_assert(sizeof(GpuDrawData) == 64);
 
-// One compacted command. DrawId indexes the original GpuDrawData array. Matches IndirectDrawCommand in
-// Common/Culling.slang: the INDIRECT_CONSTANT draw id followed by the INDIRECT_DRAW arguments. The vertex count is the
-// submesh index count because the vertex shader pulls the real indices from the index SRV.
+// Two indirect root constants followed by DRAW arguments. UINT32_MAX selects the original index buffer.
 struct IndirectDrawCommand
 {
-    uint32_t DrawId = 0;
-    uint32_t VertexCount = 0;
-    uint32_t InstanceCount = 0;
-    uint32_t StartVertex = 0;
-    uint32_t StartInstance = 0;
+    static constexpr uint32_t ConstantCount = 2;
+    uint32_t                  DrawId = 0;
+    uint32_t                  MeshletIndex = UINT32_MAX;
+    uint32_t                  VertexCount = 0;
+    uint32_t                  InstanceCount = 0;
+    uint32_t                  StartVertex = 0;
+    uint32_t                  StartInstance = 0;
 };
-static_assert(sizeof(IndirectDrawCommand) == 5 * sizeof(uint32_t));
+static_assert(sizeof(IndirectDrawCommand) == (IndirectDrawCommand::ConstantCount + 4) * sizeof(uint32_t));
 
 // Selects the draws of one indirect list, like an SRP renderer list. Uploaded as-is for BuildDrawCommands.
 struct DrawList
@@ -88,7 +94,7 @@ public:
     // Lists are registered at initialization.
     DrawListID         AddList(const DrawList& List);
     // Builds and uploads this frame's draw data. BuildDrawCommands fills the indirect lists.
-    void               Prepare(const SceneView&);
+    void               Prepare(const SceneView&, bool UseMeshlets = true);
     // Draw indices refer to the complete draw data.
     Span<GpuDrawData>  GetDraws() const { return { DrawData.GetData(), DrawData.Size() }; }
     Span<DrawGeometry> GetGeometries() const { return { Geometries.GetData(), Geometries.Size() }; }
@@ -97,6 +103,8 @@ public:
     const GPUBuffer&   GetDrawData() const { return *CurrentDrawData; }
     const GPUBuffer&   GetCommands(DrawListID List) const { return ListBuffers[List.index]; }
     const GPUBuffer&   GetDrawCounts() const { return DrawCounts; }
+    const GPUBuffer&   GetMeshletWork() const { return MeshletWork; }
+    bool               HasMeshlets() const { return MaxMeshletBatches != 0; }
     // Each primitive instance has one visibility bit shared by all its submeshes.
     const GPUBuffer&   GetPrimitiveVisibility() const { return PrimitiveVisibility; }
     void               DrawIndirect(CommandList& Commands, DrawListID List) const;
@@ -122,7 +130,9 @@ private:
     GPUBuffer                       DrawListBuffer;
     GPUBuffer                       DrawCounts;
     GPUBuffer                       PrimitiveVisibility;
-    uint32_t                        ListCapacity = 0;
+    GPUBuffer                       MeshletWork;
+    uint32_t                        MaxMeshletBatches = 0;
+    uint32_t                        MaxCommands[MaxLists] = {};
     Array<GpuDrawData>              DrawData;
     Array<DrawGeometry>             Geometries;
     Array<uint32_t>                 GeometryIndices;

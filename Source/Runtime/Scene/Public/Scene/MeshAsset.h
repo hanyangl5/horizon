@@ -24,6 +24,12 @@ struct MeshVertexRange
     uint32_t Count = 0;
 };
 
+struct MeshletRange
+{
+    uint32_t First = 0;
+    uint32_t Count = 0;
+};
+
 class MeshAsset
 {
 public:
@@ -34,6 +40,9 @@ public:
 
     const SceneAssetMesh&             GetDescription() const;
     const GPUBuffer&                  GetIndexBuffer() const;
+    const GPUBuffer&                  GetMeshletBuffer() const;
+    uint32_t                          GetMeshletBoundsOffset() const;
+    MeshletRange                      GetMeshlets(uint32_t Submesh) const;
     // One stream per source-layout binding. A stream the geometry lacks, such as texture coordinates or skin weights, is an
     // invalid buffer with a zero stride.
     const GPUBuffer&                  GetVertexBuffer(uint32_t binding) const;

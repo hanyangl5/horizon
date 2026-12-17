@@ -179,8 +179,8 @@ float3 SampleReflectionVector(float3 view_direction, float3 normal, float roughn
 
 GpuDrawData LoadHybridDraw(uint instance)
 {
-    ByteAddressBuffer draws = HYBRID_SRV(RAYTRACING_INFO_INSTANCE);
-    return draws.Load<GpuDrawData>(instance * sizeof(GpuDrawData));
+    StructuredBuffer<GpuDrawData> draws = HYBRID_SRV(RAYTRACING_INFO_INSTANCE);
+    return draws[instance];
 }
 
 Material_Info LoadHybridMaterial(uint index)

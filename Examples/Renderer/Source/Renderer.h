@@ -347,7 +347,7 @@ private:
     static bool CookScene()
     {
 #if defined(HORIZON_RENDERER_ASSET_COOKING)
-        if (!ensureSceneGltfCooked(DirectoryTextures, SceneSource, DirectoryOtherFiles) ||
+        if (!ensureSceneGltfCooked(DirectoryTextures, SceneSource, DirectoryOtherFiles, true) ||
             !ensureSceneGltfCooked(DirectoryAnimations, CharacterSource, DirectoryOtherFiles))
         {
             LOGF(Error, "Failed to cook scene '%s' or '%s'", SceneSource, CharacterSource);

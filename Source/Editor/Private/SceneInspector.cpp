@@ -53,7 +53,8 @@ SceneInspector::SceneInspector(const WindowHandle& Owner, hz::World& World, cons
     Picking(Context, { .Shader = "InspectorGeometry.slang",
                        .DepthFormat = hz::Format::D24_UNORM_S8_UINT,
                        .BindingSlot = GeometryBindingSlot,
-                       .DrawSlot = GeometryDrawSlot }),
+                       .DrawSlot = GeometryDrawSlot,
+                       .SelectionSlot = GeometrySelectionSlot }),
     UI(hz::MakeUnique<Panel>(*this, Owner, World, Types, Camera))
 {
     if (!UI->Window)
