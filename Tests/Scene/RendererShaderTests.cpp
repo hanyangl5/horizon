@@ -1233,6 +1233,10 @@ TEST_F(SceneAssetLoaderTest, TracesDxrHitsAndMissesAndUpdatesTopLevelInstances)
     hz::SubmitHandle submission;
     for (uint32_t pass = 0; pass < 5; ++pass)
     {
+        if (pass == 3)
+        {
+            context.Wait(submission);
+        }
         hz::CommandList& commands = context.AcquireCommandList();
         if (!pass)
         {
@@ -1248,7 +1252,12 @@ TEST_F(SceneAssetLoaderTest, TracesDxrHitsAndMissesAndUpdatesTopLevelInstances)
         else if (pass == 3)
         {
             // Saved TLAS inputs and BLAS references remain valid after their public owner is gone.
+            const MemoryTrackingStats before = GetMemoryTrackingStats();
             commands.BuildAccelerationStructure(top, {}, true);
+            if (before.TrackingEnabled)
+            {
+                EXPECT_EQ(GetMemoryTrackingStats().TotalAllocationCount, before.TotalAllocationCount);
+            }
         }
         if (pass == 2)
         {
@@ -1263,6 +1272,13 @@ TEST_F(SceneAssetLoaderTest, TracesDxrHitsAndMissesAndUpdatesTopLevelInstances)
         commands.Write(output);
         commands.Dispatch(1, 1, 1);
         commands.CopyBuffer(readback, pass * 8, output, 0, 8);
+        if (!pass)
+        {
+            // A second build in this command list must not overwrite the first trace's instance data.
+            instance.transform[3] = 3.0f;
+            top.SetInstance(0, instance);
+            commands.UpdateAccelerationStructure(top);
+        }
         if (pass == 4)
         {
             // Trace-only submission: destruction is safe without an AS dependency declaration or an AS build.
@@ -1368,6 +1384,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
     };
     hz::GPUTexture normal = image(hz::Format::R32G32B32A32_SFLOAT, true), Depth = image(hz::Format::R32_SFLOAT, true);
     hz::GPUTexture alpha = image(hz::Format::R32G32B32A32_SFLOAT, true);
+    hz::GPUTexture          noise = image(hz::Format::R32G32_SFLOAT, true);
     hz::GPUTexture result = image(hz::Format::R32G32B32A32_SFLOAT, false);
     hz::GPUSampler sampler = context.CreateSampler();
     const FrameData         camera = { .Eye = Vector4(0, 0, 1, 1) };
@@ -1453,7 +1470,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
         uint32_t frame, lighting, draws, materials, textures, sampler, tlas, normal, Depth, output, noise;
         uint32_t environment = UINT32_MAX, irradiance = UINT32_MAX, brdf = UINT32_MAX, environmentSampler = UINT32_MAX;
         uint32_t shadows = 1, ao = 0, samples = 1, phase = 0, alphaMethod = 1, retraceDepth = 3;
-        float    aoRadius = 2, aoPower = 1, shadowRadius = 0;
+        float    aoRadius = 2, shadowRadius = 0;
     } constants = { frame.GetSrvIndex(),
                     light.GetSrvIndex(),
                     drawBuffer.GetSrvIndex(),
@@ -1464,7 +1481,7 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
                     normal.GetSrvIndex(),
                     Depth.GetSrvIndex(),
                     result.GetUavIndex(),
-                    UINT32_MAX };
+                    noise.GetSrvIndex() };
     struct AlphaCase
     {
         float textureAlpha;
@@ -1518,11 +1535,12 @@ TEST_F(SceneAssetLoaderTest, RayTracingReflectionRejectsMaskedAlphaAndKeepsOpaqu
         };
         Clear(normal, { .r = 0.5f, .g = 0.5f, .a = 1 });
         Clear(Depth, { .r = 0.2f });
+        Clear(noise, { .r = 0.5f, .g = 0.5f });
         Clear(alpha, { .r = 1, .g = 1, .b = 1, .a = test.textureAlpha });
         constants.tlas = test.opaque ? opaqueTop.GetSrvIndex() : test.background ? maskedTop.GetSrvIndex() : maskedOnly.GetSrvIndex();
         commands.SetPipeline(reflection);
         commands.SetRootConstant({ reinterpret_cast<const uint32_t*>(&constants), sizeof(constants) / 4 });
-        commands.Read({ &normal, &Depth, &alpha });
+        commands.Read({ &normal, &Depth, &noise, &alpha });
         commands.Write(result);
         commands.Read({ &frame, &light, &drawBuffer, &materialBuffer, &textureBuffer, &vertices, &indexBuffer, &indexBuffer32, &uv });
         commands.TraceRays(reflection, 1, 1, 1);

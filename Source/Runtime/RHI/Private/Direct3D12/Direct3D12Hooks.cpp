@@ -120,7 +120,7 @@ HRESULT hook_add_special_resource(Renderer* pRenderer, const D3D12_RESOURCE_DESC
     const size_t requiredResourceHeapAlign = 64 * TF_KB;
     size_t       requiredDataSize = pDesc->Width;
     size_t       bufferSize = round_up_64(requiredDataSize, requiredResourceHeapAlign);
-    void*        allocatedData = VirtualAlloc(nullptr, bufferSize, MEM_COMMIT, PAGE_READWRITE);
+    void*        allocatedData = VirtualAlloc(nullptr, bufferSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!allocatedData)
     {
         return E_NOINTERFACE;
@@ -133,22 +133,31 @@ HRESULT hook_add_special_resource(Renderer* pRenderer, const D3D12_RESOURCE_DESC
     }
     ID3D12Device3* device = NULL;
     HRESULT        hres = pRenderer->dx.pDevice->QueryInterface(&device);
-    if (!SUCCEEDED(hres))
+    if (FAILED(hres))
     {
-        VirtualFree(allocatedData, 0, MEM_DECOMMIT);
-        return E_NOINTERFACE;
+        VirtualFree(allocatedData, 0, MEM_RELEASE);
+        return hres;
     }
     ID3D12Heap* heap = NULL;
     hres = device->OpenExistingHeapFromAddress(allocatedData, IID_PPV_ARGS(&heap));
-    ASSERT(SUCCEEDED(hres));
-    D3D12_RESOURCE_DESC desc = *pDesc;
-    desc.Alignment = 0;
-    desc.Width = bufferSize;
-    desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
-    ASSERT(D3D12_RESOURCE_STATE_COPY_DEST == state);
-    hres = device->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pBuffer->dx.pResource));
+    if (SUCCEEDED(hres))
+    {
+        D3D12_RESOURCE_DESC desc = *pDesc;
+        desc.Alignment = 0;
+        desc.Width = bufferSize;
+        desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
+        ASSERT(D3D12_RESOURCE_STATE_COPY_DEST == state);
+        hres = device->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pBuffer->dx.pResource));
+    }
     SAFE_RELEASE(device);
-    ASSERT(SUCCEEDED(hres));
+    if (FAILED(hres))
+    {
+        SAFE_RELEASE(heap);
+        VirtualFree(allocatedData, 0, MEM_RELEASE);
+        return hres;
+    }
+    // The diagnostic heap wraps this CPU address for the entire lifetime of the resource.
+    pBuffer->pCpuMappedAddress = allocatedData;
     pBuffer->dx.pMarkerBufferHeap = heap;
     pBuffer->dx.markerBuffer = true;
     return S_OK;

@@ -120,6 +120,7 @@ void RenderContext::DeferResource(ResourceType Type, void* Resource, void* Secon
 void RenderContext::CollectDeferredResources()
 {
     const uint64_t Pending = GetPendingUseId();
+    completedSubmitId = TF_MIN(Pending, nextSubmitId) - 1;
     uint32_t       Kept = 0;
     // Destruction may enqueue dependent resources, which are processed in the same pass.
     for (uint32_t I = 0; I < (uint32_t)arrlen(deferredResources); ++I)
@@ -226,7 +227,7 @@ bool RenderContext::InitDevice()
 
     gpuProfilerToken = PROFILE_INVALID_TOKEN;
 #if defined(ENABLE_TRACY_MEMORY)
-    const bool initializeProfiler = true;
+    const bool InitializeProfiler = true;
 #else
     const bool InitializeProfiler = desc.enableGpuProfiler;
 #endif

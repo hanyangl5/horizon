@@ -1961,6 +1961,33 @@ TEST_F(RHIIGraphicsApiTest, QueryApisProduceValidTimestamps)
     EXPECT_GE(queryData.endTimestamp, queryData.beginTimestamp);
 }
 
+#if defined(_WINDOWS)
+TEST_F(RHIIGraphicsApiTest, MarkerBufferReleasesItsVirtualAllocationAfterUnmap)
+{
+    LiveRendererHarness harness;
+    ASSERT_RHI_CALL_OR_SKIP_ON_UNSUPPORTED(initSharedRendererHarness(harness, 0));
+    void* address = nullptr;
+    {
+        DeferredCleanup cleanup;
+        Buffer*         marker = nullptr;
+        ASSERT_TRUE(createMarkerBuffer(harness, cleanup, &marker));
+        if (!marker->dx.markerBuffer)
+        {
+            GTEST_SKIP() << "Device does not support diagnostic heaps";
+        }
+        address = marker->pCpuMappedAddress;
+        ASSERT_NE(address, nullptr);
+        mapBuffer(harness.pRenderer, marker, nullptr);
+        EXPECT_EQ(marker->pCpuMappedAddress, address);
+        unmapBuffer(harness.pRenderer, marker);
+        EXPECT_EQ(marker->pCpuMappedAddress, address);
+    }
+    MEMORY_BASIC_INFORMATION region = {};
+    ASSERT_NE(VirtualQuery(address, &region, sizeof(region)), 0u);
+    EXPECT_EQ(region.State, MEM_FREE);
+}
+#endif
+
 // Verifies that cmdUpdateBuffer and cmdWriteMarker make GPU results visible in CPU-readable buffers.
 TEST_F(RHIIGraphicsApiTest, MarkerAndBufferCopyApisWriteExpectedResults)
 {

@@ -300,34 +300,27 @@ void d3d12_addAccelerationStructure(Raytracing* pRaytracing, const AccelerationS
         /************************************************************************/
         /*  Construct buffer with instances descriptions                        */
         /************************************************************************/
-        D3D12_RAYTRACING_INSTANCE_DESC* instanceDescs = NULL;
-        arrsetlen(instanceDescs, pDesc->top.descCount);
-        memset(instanceDescs, 0, pDesc->top.descCount * sizeof(instanceDescs[0]));
-        for (uint32_t i = 0; pDesc->top.pInstanceDescs && i < pDesc->top.descCount; ++i)
+        if (pDesc->top.pInstanceDescs)
         {
-            AccelerationStructureInstanceDesc* pInst = &pDesc->top.pInstanceDescs[i];
-            ASSERT(pInst->pBottomAS);
-
-            const Buffer* pASBuffer = pInst->pBottomAS->pASBuffer;
-            instanceDescs[i].AccelerationStructure = pASBuffer->dx.pResource->GetGPUVirtualAddress();
-            instanceDescs[i].Flags = util_to_dx_instance_flags(pInst->Flags);
-            instanceDescs[i].InstanceContributionToHitGroupIndex = pInst->instanceContributionToHitGroupIndex;
-            instanceDescs[i].InstanceID = pInst->instanceID;
-            instanceDescs[i].InstanceMask = pInst->instanceMask;
-
-            memcpy(instanceDescs[i].Transform, pInst->transform, sizeof(float[12])); //-V595
+            const BufferDesc Desc = { .Size = pDesc->top.descCount * sizeof(D3D12_RAYTRACING_INSTANCE_DESC),
+                                      .MemoryUsage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                                      .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT };
+            addBuffer(pRaytracing->pRenderer, &Desc, &pAS->pInstanceDescBuffer);
+            D3D12_RAYTRACING_INSTANCE_DESC* Instances = (D3D12_RAYTRACING_INSTANCE_DESC*)pAS->pInstanceDescBuffer->pCpuMappedAddress;
+            for (uint32_t I = 0; I < pDesc->top.descCount; ++I)
+            {
+                const AccelerationStructureInstanceDesc& Instance = pDesc->top.pInstanceDescs[I];
+                ASSERT(Instance.pBottomAS);
+                D3D12_RAYTRACING_INSTANCE_DESC Native = {};
+                Native.AccelerationStructure = Instance.pBottomAS->pASBuffer->dx.gpuAddress;
+                Native.Flags = util_to_dx_instance_flags(Instance.Flags);
+                Native.InstanceContributionToHitGroupIndex = Instance.instanceContributionToHitGroupIndex;
+                Native.InstanceID = Instance.instanceID;
+                Native.InstanceMask = Instance.instanceMask;
+                memcpy(Native.Transform, Instance.transform, sizeof(Native.Transform));
+                Instances[I] = Native;
+            }
         }
-
-        BufferDesc instanceDesc = {};
-        instanceDesc.MemoryUsage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU;
-        instanceDesc.Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT;
-        instanceDesc.Size = arrlenu(instanceDescs) * sizeof(instanceDescs[0]);
-        addBuffer(pRaytracing->pRenderer, &instanceDesc, &pAS->pInstanceDescBuffer);
-        if (arrlen(instanceDescs))
-        {
-            memcpy(pAS->pInstanceDescBuffer->pCpuMappedAddress, instanceDescs, instanceDesc.Size);
-        }
-        arrfree(instanceDescs);
         /************************************************************************/
         // Allocate Acceleration Structure Buffer
         /************************************************************************/
@@ -376,7 +369,8 @@ void d3d12_removeAccelerationStructure(Raytracing* pRaytracing, AccelerationStru
     ASSERT(pAccelerationStructure);
 
     removeBuffer(pRaytracing->pRenderer, pAccelerationStructure->pASBuffer);
-    if (D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL == pAccelerationStructure->Type)
+    if (D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL == pAccelerationStructure->Type &&
+        pAccelerationStructure->pInstanceDescBuffer)
     {
         removeBuffer(pRaytracing->pRenderer, pAccelerationStructure->pInstanceDescBuffer);
     }
@@ -442,8 +436,9 @@ void d3d12_cmdBuildAccelerationStructure(Cmd* pCmd, Raytracing* pRaytracing, Ray
     }
     else if (Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL)
     {
-        buildDesc.Inputs.InstanceDescs =
-            pDesc->pInstanceBuffer ? pDesc->pInstanceBuffer->dx.gpuAddress : as->pInstanceDescBuffer->dx.gpuAddress;
+        const Buffer* Instances = pDesc->pInstanceBuffer ? pDesc->pInstanceBuffer : as->pInstanceDescBuffer;
+        ASSERT(Instances || pDesc->instanceCount == 0);
+        buildDesc.Inputs.InstanceDescs = Instances ? Instances->dx.gpuAddress : 0;
     }
 
     buildDesc.Inputs.NumDescs = pDesc->instanceCount == UINT32_MAX ? as->descCount : pDesc->instanceCount;

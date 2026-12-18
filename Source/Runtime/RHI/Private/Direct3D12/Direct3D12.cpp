@@ -3989,7 +3989,8 @@ void d3d12_addBuffer(Renderer* pRenderer, const BufferDesc* pDesc, Buffer** ppBu
         }
     }
 
-    if (MemoryUsage != RESOURCE_MEMORY_USAGE_GPU_ONLY && pDesc->Flags & BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT)
+    if (!pBuffer->dx.markerBuffer && MemoryUsage != RESOURCE_MEMORY_USAGE_GPU_ONLY &&
+        pDesc->Flags & BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT)
     {
         pBuffer->dx.pResource->Map(0, NULL, &pBuffer->pCpuMappedAddress);
     }
@@ -4115,11 +4116,18 @@ void d3d12_removeBuffer(Renderer* pRenderer, Buffer* pBuffer)
         return_descriptor_handles(pRenderer->dx.pCbvSrvUavHeaps[0], pBuffer->dx.gpuDescriptors, handleCount);
     }
 
+#if defined(ENABLE_TRACY_MEMORY)
+    if (pBuffer->memoryTrackingMode == D3D12_MEMORY_TRACKING_RESOURCE)
+    {
+        d3d12_track_gpu_free(pBuffer->dx.pResource, pBuffer->memoryTrackingPool);
+    }
+#endif
+    SAFE_RELEASE(pBuffer->dx.pResource);
 #if !defined(XBOX)
     if (pBuffer->dx.markerBuffer)
     {
         SAFE_RELEASE(pBuffer->dx.pMarkerBufferHeap);
-        VirtualFree(pBuffer->pCpuMappedAddress, 0, MEM_DECOMMIT);
+        VirtualFree(pBuffer->pCpuMappedAddress, 0, MEM_RELEASE);
     }
     else
 #endif
@@ -4132,14 +4140,6 @@ void d3d12_removeBuffer(Renderer* pRenderer, Buffer* pBuffer)
 #endif
         SAFE_RELEASE(pBuffer->dx.pAllocation);
     }
-#if defined(ENABLE_TRACY_MEMORY)
-    if (pBuffer->memoryTrackingMode == D3D12_MEMORY_TRACKING_RESOURCE)
-    {
-        d3d12_track_gpu_free(pBuffer->dx.pResource, pBuffer->memoryTrackingPool);
-    }
-#endif
-    SAFE_RELEASE(pBuffer->dx.pResource);
-
     SAFE_FREE(pBuffer);
 }
 
@@ -4147,6 +4147,10 @@ void d3d12_mapBuffer(Renderer* pRenderer, Buffer* pBuffer, ReadRange* pRange)
 {
     UNREF_PARAM(pRenderer);
     ASSERT(pBuffer->MemoryUsage != RESOURCE_MEMORY_USAGE_GPU_ONLY && "Trying to map non-cpu accessible resource");
+    if (pBuffer->dx.markerBuffer)
+    {
+        return;
+    }
 
     D3D12_RANGE range = { 0, pBuffer->Size };
     if (pRange)
@@ -4162,6 +4166,10 @@ void d3d12_unmapBuffer(Renderer* pRenderer, Buffer* pBuffer)
 {
     UNREF_PARAM(pRenderer);
     ASSERT(pBuffer->MemoryUsage != RESOURCE_MEMORY_USAGE_GPU_ONLY && "Trying to unmap non-cpu accessible resource");
+    if (pBuffer->dx.markerBuffer)
+    {
+        return;
+    }
 
     pBuffer->dx.pResource->Unmap(0, NULL);
     pBuffer->pCpuMappedAddress = NULL;

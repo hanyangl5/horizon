@@ -4,6 +4,7 @@
 #include "Core/IContainer.h"
 #include "Core/ILog.h"
 #include "Core/IToolFileSystem.h"
+#include "Runtime/RHI/Private/RendererResourceAPI.h"
 #include <slang.h>
 #include <slang-com-ptr.h>
 #include <string.h>
@@ -14,6 +15,12 @@ namespace hz
 class AccelerationStructureData
 {
 public:
+    struct InstanceUpload
+    {
+        Buffer*  Storage = nullptr;
+        uint64_t UseId = 0;
+    };
+
     RenderContext*                    pContext = nullptr;
     AccelerationStructure*            pStructure = nullptr;
     AccelerationStructureType         Type = ACCELERATION_STRUCTURE_TYPE_BOTTOM;
@@ -21,6 +28,7 @@ public:
     Array<const GPUBuffer*>           inputs;
     Array<RaytracingInstanceData>     instances;
     Array<AccelerationStructureData*> bottoms;
+    Array<InstanceUpload>             Uploads;
     uint32_t                          references = 1;
     void                              SetInstance(uint32_t IndexValue, const AccelerationStructureInstance& Instance)
     {
@@ -61,6 +69,31 @@ public:
         {
             SetInstance(I, Source.Data[I]);
         }
+    }
+    Buffer* UploadInstances()
+    {
+        // Each build needs its own snapshot, including repeated builds in the same submission.
+        uint32_t Index = 0;
+        while (Index < Uploads.Size() && Uploads[Index].UseId > pContext->completedSubmitId)
+        {
+            ++Index;
+        }
+        if (Index == Uploads.Size())
+        {
+            const ::BufferDesc Desc = {
+                .Size = uint64_t(Capacity) * sizeof(RaytracingInstanceData),
+                .Name = "TLAS instances",
+                .MemoryUsage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU,
+                .Flags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT,
+                .StartState = RESOURCE_STATE_GENERIC_READ,
+            };
+            InstanceUpload& Upload = Uploads.EmplaceBack();
+            addBuffer(pContext->pRenderer, &Desc, &Upload.Storage);
+        }
+        InstanceUpload& Upload = Uploads[Index];
+        Upload.UseId = pContext->nextSubmitId;
+        memcpy(Upload.Storage->pCpuMappedAddress, instances.GetData(), instances.Size() * sizeof(RaytracingInstanceData));
+        return Upload.Storage;
     }
     uint32_t Capacity = 0;
     uint32_t builtCount = 0;
@@ -111,6 +144,10 @@ void RenderContext::ReleaseAccelerationStructure(AccelerationStructureData* Data
 void RenderContext::DestroyAccelerationStructure(AccelerationStructureData* DataValue)
 {
     removeAccelerationStructure(CommandObjects.RayTracing, DataValue->pStructure);
+    for (const AccelerationStructureData::InstanceUpload& Upload : DataValue->Uploads)
+    {
+        removeBuffer(pRenderer, Upload.Storage);
+    }
     for (AccelerationStructureData* Bottom : DataValue->bottoms)
     {
         if (Bottom)
@@ -140,7 +177,6 @@ GPUAccelerationStructure RenderContext::CreateAccelerationStructure(const Accele
     DataValue->Flags = Input.Flags;
     ::AccelerationStructureDesc                Desc = { .Type = Input.Type, .Flags = Input.Flags };
     Array<::AccelerationStructureGeometryDesc> Geometries;
-    Array<::AccelerationStructureInstanceDesc> Instances;
     if (Input.Type == ACCELERATION_STRUCTURE_TYPE_BOTTOM)
     {
         ASSERT(Input.geometries.Count);
@@ -176,19 +212,8 @@ GPUAccelerationStructure RenderContext::CreateAccelerationStructure(const Accele
             DataValue->instances.Resize(DataValue->Capacity);
             DataValue->bottoms.Resize(DataValue->Capacity);
         }
-        for (const AccelerationStructureInstance& Instance : Input.instances)
-        {
-            ASSERT(Instance.pBottom && Instance.pBottom->IsValid());
-            ::AccelerationStructureInstanceDesc Native = { .pBottomAS = Instance.pBottom->Data->pStructure,
-                                                           .instanceID = Instance.instanceId,
-                                                           .instanceMask = Instance.mask,
-                                                           .instanceContributionToHitGroupIndex = Instance.hitGroupOffset,
-                                                           .Flags = Instance.Flags };
-            memcpy(Native.transform, Instance.transform, sizeof(Native.transform));
-            Instances.PushBack(Native);
-        }
         ASSERT(!Input.instances.Count || Input.instanceCount <= Input.instances.Count);
-        Desc.top = { .descCount = DataValue->Capacity, .pInstanceDescs = Instances.GetData() };
+        Desc.top = { .descCount = DataValue->Capacity };
     }
     addAccelerationStructure(CommandObjects.RayTracing, &Desc, &DataValue->pStructure);
     if (!DataValue->pStructure)
@@ -230,9 +255,7 @@ void CommandList::BuildAccelerationStructure(GPUAccelerationStructure& Structure
         {
             ASSERT(Bottom && Bottom->built);
         }
-        Buffer* Upload = CreateUploadBuffer((uint64_t)DataValue.instances.Size() * sizeof(RaytracingInstanceData));
-        memcpy(Upload->pCpuMappedAddress, DataValue.instances.GetData(), DataValue.instances.Size() * sizeof(RaytracingInstanceData));
-        Desc.pInstanceBuffer = Upload;
+        Desc.pInstanceBuffer = DataValue.UploadInstances();
         Desc.instanceCount = DataValue.instances.Size();
         DataValue.builtCount = DataValue.instances.Size();
     }

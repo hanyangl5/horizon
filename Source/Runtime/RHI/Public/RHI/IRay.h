@@ -116,6 +116,7 @@ struct AccelerationStructureDescBottom
 struct AccelerationStructureDescTop
 {
     uint32_t                           descCount;
+    // Omit when each build supplies its own instance buffer.
     AccelerationStructureInstanceDesc* pInstanceDescs;
 };
 

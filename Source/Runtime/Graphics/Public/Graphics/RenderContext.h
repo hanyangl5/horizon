@@ -183,6 +183,7 @@ private:
     DeferredResource*         deferredResources = nullptr;
     uint64_t                  gpuProfilerToken = UINT64_MAX;
     uint64_t                  nextSubmitId = 1;
+    uint64_t                  completedSubmitId = 0;
     uint32_t                  nextCommandIndex = 0;
     static constexpr uint32_t transientCapacity = 64;
     TransientSlot             transientSlots[transientCapacity] = {};
