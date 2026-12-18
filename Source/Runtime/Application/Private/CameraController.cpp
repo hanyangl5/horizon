@@ -92,7 +92,7 @@ public:
 
 ICameraController* InitFpsCameraController(const Vector3& startPosition, const Vector3& startLookAt)
 {
-    FpsCameraController* cc = MemPlacementNew<FpsCameraController>(MemCallocate(1, sizeof(FpsCameraController)));
+    FpsCameraController* cc = MemNew(FpsCameraController);
     cc->MoveTo(startPosition);
     cc->LookAt(startLookAt);
 
@@ -103,11 +103,7 @@ ICameraController* InitFpsCameraController(const Vector3& startPosition, const V
 }
 
 // TODO: Move to common file
-void ExitCameraController(ICameraController* pCamera)
-{
-    pCamera->~ICameraController();
-    MemDeallocate(pCamera);
-}
+void ExitCameraController(ICameraController* pCamera) { MemDelete(pCamera); }
 
 void FpsCameraController::SetMotionParameters(const CameraMotionParameters& cmp)
 {
@@ -298,7 +294,7 @@ public:
 
 ICameraController* InitGuiCameraController(const Vector3& startPosition, const Vector3& startLookAt)
 {
-    GuiCameraController* cc = MemPlacementNew<GuiCameraController>(MemCallocate(1, sizeof(GuiCameraController)));
+    GuiCameraController* cc = MemNew(GuiCameraController);
     cc->MoveTo(startPosition);
     cc->LookAt(startLookAt);
     cc->startPosition = startPosition;
@@ -306,11 +302,7 @@ ICameraController* InitGuiCameraController(const Vector3& startPosition, const V
     return cc;
 }
 
-void destroyGuiCameraController(ICameraController* pCamera)
-{
-    pCamera->~ICameraController();
-    MemDeallocate(pCamera);
-}
+void destroyGuiCameraController(ICameraController* pCamera) { MemDelete(pCamera); }
 
 CameraMatrix::CameraMatrix() {}
 

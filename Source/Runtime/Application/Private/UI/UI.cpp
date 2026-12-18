@@ -177,6 +177,9 @@ typedef struct UserInterface
 
     // Disabled by default for the single-client path.
     bool enableRemoteUI = false;
+#if defined(ENABLE_FORGE_REMOTE_UI)
+    UserInterfaceDrawData* RemoteDrawData = nullptr;
+#endif
 } UserInterface;
 
 #if defined(ENABLE_FORGE_REMOTE_UI)
@@ -2858,23 +2861,55 @@ static void fillDrawInformation(UserInterfaceDrawData* pUIDrawData, ImDrawData* 
     pUIDrawData->vertexSize = sizeof(ImDrawVert);
     pUIDrawData->indexSize = sizeof(ImDrawIdx);
 
-    uint32_t numVtx = 0;
-    uint32_t numIdx = 0;
-    for (int n = 0; n < pImDrawData->CmdListsCount; n++)
-    {
-        const ImDrawList* pCmdList = pImDrawData->CmdLists[n];
-        numVtx += pCmdList->VtxBuffer.size();
-        numIdx += pCmdList->IdxBuffer.size();
-    }
-
-    pUIDrawData->vertexCount = numVtx;
-    pUIDrawData->indexCount = numIdx;
+    pUIDrawData->vertexCount = pImDrawData->TotalVtxCount;
+    pUIDrawData->indexCount = pImDrawData->TotalIdxCount;
 
     pUIDrawData->numDrawCommands = 0;
     for (int n = 0; n < pImDrawData->CmdListsCount; n++)
     {
         const ImDrawList* pCmdList = pImDrawData->CmdLists[n];
         pUIDrawData->numDrawCommands += pCmdList->CmdBuffer.size();
+    }
+}
+
+static UserInterfaceDrawCommand MakeUIDrawCommand(const ImDrawList& List, int Index)
+{
+    const ImDrawCmd& Command = List.CmdBuffer[Index];
+    const bool       Last = Index + 1 == List.CmdBuffer.size();
+    return {
+        .clipRect = Command.ClipRect,
+        .textureId = (uint64_t)Command.GetTexID(),
+        .vertexOffset = Command.VtxOffset,
+        .indexOffset = Command.IdxOffset,
+        .vertexCount = Last ? (uint32_t)List.VtxBuffer.size() : 0u,
+        .indexCount = Last ? (uint32_t)List.IdxBuffer.size() : 0u,
+        .elemCount = Command.ElemCount,
+    };
+}
+
+static void CopyUIBuffers(const ImDrawData& Source, uint8_t* Vertices, uint8_t* Indices, UserInterfaceDrawCommand* Commands)
+{
+    for (const ImDrawList* List : Source.CmdLists)
+    {
+        const size_t VertexBytes = List->VtxBuffer.size() * sizeof(ImDrawVert);
+        const size_t IndexBytes = List->IdxBuffer.size() * sizeof(ImDrawIdx);
+        if (VertexBytes)
+        {
+            memcpy(Vertices, List->VtxBuffer.Data, VertexBytes);
+            Vertices += VertexBytes;
+        }
+        if (IndexBytes)
+        {
+            memcpy(Indices, List->IdxBuffer.Data, IndexBytes);
+            Indices += IndexBytes;
+        }
+        if (Commands)
+        {
+            for (int I = 0; I < List->CmdBuffer.size(); ++I)
+            {
+                *Commands++ = MakeUIDrawCommand(*List, I);
+            }
+        }
     }
 }
 
@@ -2909,20 +2944,8 @@ static void cmdPrepareRenderingForUI(Cmd* pCmd, const float2& displayPos, const 
 }
 
 static void cmdDrawUICommand(Cmd* pCmd, const UserInterfaceDrawCommand* pImDrawCmd, const float2& displayPos, const float2& displaySize,
-                             Pipeline** ppPipelineInOut, Pipeline** ppPrevPipelineInOut, int32_t& globalVtxOffsetInOut,
-                             int32_t& globalIdxOffsetInOut, uint32_t& prevTextureIndexInOut)
+                             Pipeline*& BoundPipeline, uint32_t& prevTextureIndexInOut, uint32_t VertexOffset, uint32_t IndexOffset)
 {
-    // for (uint32_t i = 0; i < (uint32_t)pCmdList->CmdBuffer.Size(); i++)
-    //{
-    //	const ImDrawCmd* pImDrawCmd = &pCmdList->CmdBuffer[i];
-    //	if (pImDrawCmd->UserCallback)
-    //	{
-    //		// User callback (registered via ImDrawList::AddCallback)
-    //		pImDrawCmd->UserCallback(pCmdList, pImDrawCmd);
-    //	}
-    //	else
-    //	{
-    //  Clamp to viewport as cmdSetScissor() won't accept values that are off bounds
     float2 clipMin = { clamp(pImDrawCmd->clipRect.x - displayPos.x, 0.0f, displaySize.x),
                        clamp(pImDrawCmd->clipRect.y - displayPos.y, 0.0f, displaySize.y) };
     float2 clipMax = { clamp(pImDrawCmd->clipRect.z - displayPos.x, 0.0f, displaySize.x),
@@ -2948,11 +2971,11 @@ static void cmdDrawUICommand(Cmd* pCmd, const UserInterfaceDrawCommand* pImDrawC
         pTexture = (Texture*)id;
 #endif
     const uint32_t textureIndex = getTextureSrvIndex(pTexture);
-    *ppPipelineInOut = pUserInterface->pPipelineTextured[(uint32_t)log2(pTexture->SampleCount)];
-    if (*ppPrevPipelineInOut != *ppPipelineInOut)
+    Pipeline* const NextPipeline = pUserInterface->pPipelineTextured[(uint32_t)log2(pTexture->SampleCount)];
+    if (BoundPipeline != NextPipeline)
     {
-        cmdBindPipeline(pCmd, *ppPipelineInOut);
-        *ppPrevPipelineInOut = *ppPipelineInOut;
+        cmdBindPipeline(pCmd, NextPipeline);
+        BoundPipeline = NextPipeline;
     }
     if (textureIndex != prevTextureIndexInOut)
     {
@@ -2962,10 +2985,7 @@ static void cmdDrawUICommand(Cmd* pCmd, const UserInterfaceDrawCommand* pImDrawC
         prevTextureIndexInOut = textureIndex;
     }
 
-    cmdDrawIndexed(pCmd, pImDrawCmd->elemCount, pImDrawCmd->indexOffset + globalIdxOffsetInOut,
-                   pImDrawCmd->vertexOffset + globalVtxOffsetInOut);
-    globalIdxOffsetInOut += pImDrawCmd->indexCount;
-    globalVtxOffsetInOut += pImDrawCmd->vertexCount;
+    cmdDrawIndexed(pCmd, pImDrawCmd->elemCount, pImDrawCmd->indexOffset + IndexOffset, pImDrawCmd->vertexOffset + VertexOffset);
 }
 
 #endif // ENABLE_FORGE_UI
@@ -3062,6 +3082,7 @@ void initUserInterface(UserInterfaceDesc* pDesc)
 #if defined(ENABLE_FORGE_REMOTE_UI)
     if (pUserInterface->enableRemoteUI)
     {
+        pUserInterface->RemoteDrawData = addUIDrawData();
         initRemoteAppServer(8889);
     }
 #endif
@@ -3106,6 +3127,8 @@ void exitUserInterface()
     if (pUserInterface->enableRemoteUI)
     {
         exitRemoteAppServer();
+        removeUIDrawData(pUserInterface->RemoteDrawData);
+        pUserInterface->RemoteDrawData = nullptr;
     }
 #endif
 #endif
@@ -3225,171 +3248,95 @@ void cmdDrawUserInterface(Cmd* pCmd, UserInterfaceDrawData* pUIDrawData)
 #ifdef ENABLE_FORGE_UI
 
 #if defined(ENABLE_FORGE_REMOTE_UI)
-    bool removeDataAfterRendering = false;
-#else
-    // Early return if UI rendering has been disabled
+    if (!pUIDrawData && pUserInterface->enableRemoteUI && remoteAppIsConnected())
+    {
+        pUIDrawData = pUserInterface->RemoteDrawData;
+        uiPopulateDrawData(pUIDrawData);
+        remoteAppSendDrawData(pUIDrawData);
+    }
+#endif
     if (!pUserInterface->enableRendering)
     {
         return;
     }
-#endif
 
-    UserInterfaceDrawData localDrawData = {};
-
+    UserInterfaceDrawData Local = {};
+    ImDrawData*           Immediate = nullptr;
     if (!pUIDrawData)
     {
-#if defined(ENABLE_FORGE_REMOTE_UI)
-        if (pUserInterface->enableRemoteUI && remoteAppIsConnected())
-        {
-            UserInterfaceDrawData remoteDrawData = {};
-            uiPopulateDrawData(&remoteDrawData);
-            remoteAppSendDrawData(&remoteDrawData);
-            pUIDrawData = &remoteDrawData;
-            removeDataAfterRendering = true;
-        }
-        else
-        {
-            ImGui::SetCurrentContext(pUserInterface->context);
-            ImGui::Render();
-            ImDrawData* pImDrawData = ImGui::GetDrawData();
-            fillDrawInformation(&localDrawData, pImDrawData);
-            pUIDrawData = &localDrawData;
-        }
-
-        if (!pUserInterface->enableRendering)
-        {
-            if (removeDataAfterRendering)
-            {
-                removeUIDrawData(pUIDrawData);
-            }
-            return;
-        }
-#else
         ImGui::SetCurrentContext(pUserInterface->context);
         ImGui::Render();
-        ImDrawData* pImDrawData = ImGui::GetDrawData();
-        fillDrawInformation(&localDrawData, pImDrawData);
-        pUIDrawData = &localDrawData;
-#endif
+        Immediate = ImGui::GetDrawData();
+        fillDrawInformation(&Local, Immediate);
+        pUIDrawData = &Local;
     }
 
-    float2  displayPos(0.f, 0.f);
-    float2  displaySize(0.f, 0.f);
-    int32_t numDrawCommands = 0;
-
-    displayPos = pUIDrawData->displayPos;
-    displaySize = pUIDrawData->displaySize;
-    numDrawCommands = pUIDrawData->numDrawCommands;
-
-    uint64_t vSize = pUIDrawData->vertexCount * pUIDrawData->vertexSize;
-    uint64_t iSize = pUIDrawData->indexCount * pUIDrawData->indexSize;
-    vSize = min<uint64_t>(vSize, VERTEX_BUFFER_SIZE);
-    iSize = min<uint64_t>(iSize, INDEX_BUFFER_SIZE);
-
-    uint64_t vOffset = pUserInterface->frameIdx * VERTEX_BUFFER_SIZE;
-    uint64_t iOffset = pUserInterface->frameIdx * INDEX_BUFFER_SIZE;
-
-    if (pUIDrawData->vertexCount > FORGE_UI_MAX_VERTEXES || pUIDrawData->indexCount > FORGE_UI_MAX_INDEXES)
+    const UserInterfaceDrawData& Data = *pUIDrawData;
+    const uint64_t               VertexBytes = uint64_t(Data.vertexCount) * Data.vertexSize;
+    const uint64_t               IndexBytes = uint64_t(Data.indexCount) * Data.indexSize;
+    if (VertexBytes > VERTEX_BUFFER_SIZE || IndexBytes > INDEX_BUFFER_SIZE)
     {
-        LOGF(Warning, "UI exceeds amount of verts/inds.  Consider updating FORGE_UI_MAX_VERTEXES/FORGE_UI_MAX_INDEXES defines.");
-        LOGF(Warning, "Num verts: %u (max %d) | Num inds: %u (max %d)", pUIDrawData->vertexCount, FORGE_UI_MAX_VERTEXES,
-             pUIDrawData->indexCount, FORGE_UI_MAX_INDEXES);
-        pUIDrawData->vertexCount = pUIDrawData->vertexCount > FORGE_UI_MAX_VERTEXES ? FORGE_UI_MAX_VERTEXES : pUIDrawData->vertexCount;
-        pUIDrawData->indexCount = pUIDrawData->indexCount > FORGE_UI_MAX_INDEXES ? FORGE_UI_MAX_INDEXES : pUIDrawData->indexCount;
+        LOGF(Warning, "Skipping oversized UI draw (%u vertices, %u indices)", Data.vertexCount, Data.indexCount);
+        return;
     }
 
-    uint64_t vtxDst = vOffset;
-    uint64_t idxDst = iOffset;
-
-    if (pUIDrawData->vertexBufferData && pUIDrawData->indexBufferData)
+    const uint64_t   VertexBase = pUserInterface->frameIdx * VERTEX_BUFFER_SIZE;
+    const uint64_t   IndexBase = pUserInterface->frameIdx * INDEX_BUFFER_SIZE;
+    BufferUpdateDesc Vertices = { .pBuffer = pUserInterface->pVertexBuffer, .dstOffset = VertexBase, .Size = VertexBytes };
+    BufferUpdateDesc Indices = { .pBuffer = pUserInterface->pIndexBuffer, .dstOffset = IndexBase, .Size = IndexBytes };
+    beginUpdateResource(&Vertices);
+    beginUpdateResource(&Indices);
+    if (Immediate)
     {
-        BufferUpdateDesc Update = { pUserInterface->pVertexBuffer, vOffset };
-        beginUpdateResource(&Update);
-        memcpy(Update.pMappedData, pUIDrawData->vertexBufferData, (size_t)pUIDrawData->vertexCount * pUIDrawData->vertexSize);
-        endUpdateResource(&Update);
-
-        Update = { pUserInterface->pIndexBuffer, iOffset };
-        beginUpdateResource(&Update);
-        memcpy(Update.pMappedData, pUIDrawData->indexBufferData, (size_t)pUIDrawData->indexCount * pUIDrawData->indexSize);
-        endUpdateResource(&Update);
+        CopyUIBuffers(*Immediate, (uint8_t*)Vertices.pMappedData, (uint8_t*)Indices.pMappedData, nullptr);
     }
     else
     {
-        ImDrawData* pImDrawData = ImGui::GetDrawData();
-
-        for (int32_t i = 0; i < pImDrawData->CmdListsCount; i++)
+        if (VertexBytes)
         {
-            const ImDrawList* pCmdList = pImDrawData->CmdLists[i];
-            BufferUpdateDesc  Update = { pUserInterface->pVertexBuffer, vtxDst };
-            beginUpdateResource(&Update);
-            memcpy(Update.pMappedData, pCmdList->VtxBuffer.Data, pCmdList->VtxBuffer.size() * sizeof(ImDrawVert));
-            endUpdateResource(&Update);
-
-            Update = { pUserInterface->pIndexBuffer, idxDst };
-            beginUpdateResource(&Update);
-            memcpy(Update.pMappedData, pCmdList->IdxBuffer.Data, pCmdList->IdxBuffer.size() * sizeof(ImDrawIdx));
-            endUpdateResource(&Update);
-
-            vtxDst += (pCmdList->VtxBuffer.size() * sizeof(ImDrawVert));
-            idxDst += (pCmdList->IdxBuffer.size() * sizeof(ImDrawIdx));
+            memcpy(Vertices.pMappedData, Data.vertexBufferData, VertexBytes);
+        }
+        if (IndexBytes)
+        {
+            memcpy(Indices.pMappedData, Data.indexBufferData, IndexBytes);
         }
     }
+    endUpdateResource(&Indices);
+    endUpdateResource(&Vertices);
 
-    Pipeline* pPipeline = pUserInterface->pPipelineTextured[0];
-    Pipeline* pPreviousPipeline = pPipeline;
-    uint32_t  prevTextureIndex = UINT32_MAX;
+    Pipeline* BoundPipeline = pUserInterface->pPipelineTextured[0];
+    uint32_t  BoundTexture = UINT32_MAX;
+    cmdPrepareRenderingForUI(pCmd, Data.displayPos, Data.displaySize, BoundPipeline, VertexBase, IndexBase);
 
-    cmdPrepareRenderingForUI(pCmd, displayPos, displaySize, pPipeline, vOffset, iOffset);
-
-    // Render command lists
-    int32_t globalVtxOffset = 0;
-    int32_t globalIdxOffset = 0;
-
-    if (pUIDrawData->drawCommands)
+    uint32_t VertexOffset = 0;
+    uint32_t IndexOffset = 0;
+    if (Immediate)
     {
-        for (int32_t i = 0; i < numDrawCommands; i++)
+        for (const ImDrawList* List : Immediate->CmdLists)
         {
-            cmdDrawUICommand(pCmd, &pUIDrawData->drawCommands[i], displayPos, displaySize, &pPipeline, &pPreviousPipeline, globalVtxOffset,
-                             globalIdxOffset, prevTextureIndex);
-        }
-    }
-    else
-    {
-        ImDrawData* pImDrawData = ImGui::GetDrawData();
-        for (int n = 0; n < pImDrawData->CmdListsCount; n++)
-        {
-            const ImDrawList* pCmdList = pImDrawData->CmdLists[n];
-
-            for (int c = 0; c < pCmdList->CmdBuffer.size(); c++)
+            for (int I = 0; I < List->CmdBuffer.size(); ++I)
             {
-                const ImDrawCmd* pImDrawCmd = &pCmdList->CmdBuffer[c];
-
-                if (pImDrawCmd->UserCallback)
+                const ImDrawCmd& Source = List->CmdBuffer[I];
+                if (Source.UserCallback)
                 {
-                    // User callback (registered via ImDrawList::AddCallback)
-                    pImDrawCmd->UserCallback(pCmdList, pImDrawCmd);
+                    Source.UserCallback(List, &Source);
                     continue;
                 }
-
-                UserInterfaceDrawCommand drawCommand = {};
-                drawCommand.clipRect = pImDrawCmd->ClipRect;
-                drawCommand.textureId = (uint64_t)pImDrawCmd->GetTexID();
-                drawCommand.vertexOffset = pImDrawCmd->VtxOffset;
-                drawCommand.indexOffset = pImDrawCmd->IdxOffset;
-                if (c == pCmdList->CmdBuffer.size() - 1)
-                {
-                    drawCommand.vertexCount = pCmdList->VtxBuffer.size();
-                    drawCommand.indexCount = pCmdList->IdxBuffer.size();
-                }
-                else
-                {
-                    drawCommand.vertexCount = 0;
-                    drawCommand.indexCount = 0;
-                }
-                drawCommand.elemCount = pImDrawCmd->ElemCount;
-                cmdDrawUICommand(pCmd, &drawCommand, displayPos, displaySize, &pPipeline, &pPreviousPipeline, globalVtxOffset,
-                                 globalIdxOffset, prevTextureIndex);
+                const UserInterfaceDrawCommand Command = MakeUIDrawCommand(*List, I);
+                cmdDrawUICommand(pCmd, &Command, Data.displayPos, Data.displaySize, BoundPipeline, BoundTexture, VertexOffset, IndexOffset);
             }
+            VertexOffset += List->VtxBuffer.size();
+            IndexOffset += List->IdxBuffer.size();
+        }
+    }
+    else
+    {
+        for (uint32_t I = 0; I < Data.numDrawCommands; ++I)
+        {
+            const UserInterfaceDrawCommand& Command = Data.drawCommands[I];
+            cmdDrawUICommand(pCmd, &Command, Data.displayPos, Data.displaySize, BoundPipeline, BoundTexture, VertexOffset, IndexOffset);
+            VertexOffset += Command.vertexCount;
+            IndexOffset += Command.indexCount;
         }
     }
 
@@ -3401,12 +3348,6 @@ void cmdDrawUserInterface(Cmd* pCmd, UserInterfaceDrawData* pUIDrawData)
     drawVirtualJoystick(pCmd, &color);
 #endif
 
-#if defined(ENABLE_FORGE_REMOTE_UI)
-    if (removeDataAfterRendering)
-    {
-        removeUIDrawData(pUIDrawData);
-    }
-#endif
 #endif
 }
 
@@ -3610,11 +3551,7 @@ bool uiIsRenderingEnabled()
 #endif
 }
 
-UserInterfaceDrawData* addUIDrawData()
-{
-    UserInterfaceDrawData* pRet = (UserInterfaceDrawData*)MemCallocate(1, sizeof(UserInterfaceDrawData));
-    return pRet;
-}
+UserInterfaceDrawData* addUIDrawData() { return MemNew(UserInterfaceDrawData); }
 
 void uiPopulateDrawData(UserInterfaceDrawData* pUIDrawData)
 {
@@ -3628,59 +3565,11 @@ void uiPopulateDrawData(UserInterfaceDrawData* pUIDrawData)
     ImDrawData* pImDrawData = ImGui::GetDrawData();
     fillDrawInformation(pUIDrawData, pImDrawData);
 
-    pUIDrawData->vertexBufferData = (unsigned char*)MemAllocate(pUIDrawData->vertexCount * sizeof(ImDrawVert));
-    pUIDrawData->indexBufferData = (unsigned char*)MemAllocate(pUIDrawData->indexCount * sizeof(ImDrawIdx));
+    arrsetlen(pUIDrawData->vertexBufferData, pUIDrawData->vertexCount * sizeof(ImDrawVert));
+    arrsetlen(pUIDrawData->indexBufferData, pUIDrawData->indexCount * sizeof(ImDrawIdx));
+    arrsetlen(pUIDrawData->drawCommands, pUIDrawData->numDrawCommands);
 
-    uint64_t vtxOffset = 0;
-    uint64_t idxOffset = 0;
-    for (int n = 0; n < pImDrawData->CmdListsCount; n++)
-    {
-        const ImDrawList* pCmdList = pImDrawData->CmdLists[n];
-        memcpy(pUIDrawData->vertexBufferData + vtxOffset, pCmdList->VtxBuffer.Data,
-               (size_t)pCmdList->VtxBuffer.size() * sizeof(ImDrawVert));
-        memcpy(pUIDrawData->indexBufferData + idxOffset, pCmdList->IdxBuffer.Data, (size_t)pCmdList->IdxBuffer.size() * sizeof(ImDrawIdx));
-
-        vtxOffset += (pCmdList->VtxBuffer.size() * sizeof(ImDrawVert));
-        idxOffset += (pCmdList->IdxBuffer.size() * sizeof(ImDrawIdx));
-    }
-
-    if (!pUIDrawData->drawCommands || arrlen(pUIDrawData->drawCommands) < pUIDrawData->numDrawCommands)
-    {
-        arrsetlen(pUIDrawData->drawCommands, 0);
-        arrsetlen(pUIDrawData->drawCommands, pUIDrawData->numDrawCommands);
-    }
-
-    uint32_t drawCommandsOffset = 0;
-    for (int n = 0; n < pImDrawData->CmdListsCount; n++)
-    {
-        const ImDrawList* pCmdList = pImDrawData->CmdLists[n];
-
-        for (int c = 0; c < pCmdList->CmdBuffer.size(); c++)
-        {
-            const ImDrawCmd* pImDrawCmd = &pCmdList->CmdBuffer[c];
-
-            if (pUIDrawData->drawCommands)
-            {
-                pUIDrawData->drawCommands[drawCommandsOffset].clipRect = pImDrawCmd->ClipRect;
-                pUIDrawData->drawCommands[drawCommandsOffset].textureId = (uint64_t)pImDrawCmd->GetTexID();
-                pUIDrawData->drawCommands[drawCommandsOffset].vertexOffset = pImDrawCmd->VtxOffset;
-                pUIDrawData->drawCommands[drawCommandsOffset].indexOffset = pImDrawCmd->IdxOffset;
-                if (c == pCmdList->CmdBuffer.size() - 1)
-                {
-                    pUIDrawData->drawCommands[drawCommandsOffset].vertexCount = pCmdList->VtxBuffer.size();
-                    pUIDrawData->drawCommands[drawCommandsOffset].indexCount = pCmdList->IdxBuffer.size();
-                }
-                else
-                {
-                    pUIDrawData->drawCommands[drawCommandsOffset].vertexCount = 0;
-                    pUIDrawData->drawCommands[drawCommandsOffset].indexCount = 0;
-                }
-                pUIDrawData->drawCommands[drawCommandsOffset].elemCount = pImDrawCmd->ElemCount;
-
-                drawCommandsOffset++;
-            }
-        }
-    }
+    CopyUIBuffers(*pImDrawData, pUIDrawData->vertexBufferData, pUIDrawData->indexBufferData, pUIDrawData->drawCommands);
 #endif
 }
 
@@ -3688,8 +3577,9 @@ void removeUIDrawData(UserInterfaceDrawData* pUIDrawData)
 {
     if (pUIDrawData)
     {
-        MemDeallocate(pUIDrawData->vertexBufferData);
-        MemDeallocate(pUIDrawData->indexBufferData);
+        arrfree(pUIDrawData->vertexBufferData);
+        arrfree(pUIDrawData->indexBufferData);
         arrfree(pUIDrawData->drawCommands);
+        MemDelete(pUIDrawData);
     }
 }

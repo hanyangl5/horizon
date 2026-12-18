@@ -1,4 +1,5 @@
 set(HORIZON_GRAPHICS_TEST_SOURCES
+    ${HORIZON_TEST_SOURCE_DIR}/Graphics/ApplicationMemoryTests.cpp
     ${HORIZON_TEST_SOURCE_DIR}/Graphics/RenderContextTests.cpp
     ${HORIZON_TEST_SOURCE_DIR}/Graphics/FrameGraphTests.cpp
 )

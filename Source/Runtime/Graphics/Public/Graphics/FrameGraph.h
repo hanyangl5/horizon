@@ -1,7 +1,9 @@
 /* Copyright (c) 2026 Horizon */
 #pragma once
 #include "Graphics/CommandList.h"
-#include <new>
+
+#define IMEMORY_FROM_HEADER
+#include "Core/IMemory.h"
 
 namespace hz
 {
@@ -99,26 +101,29 @@ struct FrameGraphPass
     template<typename Fn>
     void Execute(const Fn& Record)
     {
-        static_assert(__is_trivially_destructible(Fn) && alignof(Fn) <= 16 && sizeof(Fn) <= MaxBlockSize);
-        ::new (AllocateCallback(sizeof(Fn),
-                                [](CommandList& Cmd, const PassResources& Resources, const void* Capture)
-                                {
-                                    const Fn& Callback = *static_cast<const Fn*>(Capture);
-                                    if constexpr (requires { Callback(Cmd, Resources); })
-                                    {
-                                        Callback(Cmd, Resources);
-                                    }
-                                    else
-                                    {
-                                        Callback(Cmd);
-                                    }
-                                })) Fn(Record);
+        static_assert(CanStore<Fn>);
+        const auto Invoke = [](CommandList& Cmd, const PassResources& Resources, const void* Capture)
+        {
+            const Fn& Callback = *static_cast<const Fn*>(Capture);
+            if constexpr (requires { Callback(Cmd, Resources); })
+            {
+                Callback(Cmd, Resources);
+            }
+            else
+            {
+                Callback(Cmd);
+            }
+        };
+        MemPlacementNew<Fn>(AllocateCallback(sizeof(Fn), Invoke), Record);
     }
 
 private:
     friend struct FrameGraph;
     friend struct FrameGraphData;
-    static constexpr uint32_t MaxBlockSize = 16384;
+    static constexpr uint32_t MaxBlockSize = 16 * TF_KB;
+    static constexpr uint32_t BlockAlignment = 16;
+    template<typename T>
+    static constexpr bool     CanStore = __is_trivially_destructible(T) && alignof(T) <= BlockAlignment && sizeof(T) <= MaxBlockSize;
     FrameGraphPassEntry*      Entry = nullptr;
     void*                     AllocateCallback(uint32_t Size, void (*Record)(CommandList&, const PassResources&, const void*));
 };

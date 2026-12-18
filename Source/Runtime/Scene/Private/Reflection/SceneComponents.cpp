@@ -12,10 +12,10 @@ namespace hz
 template<typename T>
 struct ComponentLifecycle
 {
-    static void                    Construct(void* Destination) { ::new (Destination) T{}; }
+    static void                    Construct(void* Destination) { MemPlacementNew<T>(Destination); }
     static void                    Destroy(void* ValueData) { ((T*)ValueData)->~T(); }
-    static void                    CopyConstruct(void* Destination, const void* Source) { ::new (Destination) T(*(const T*)Source); }
-    static void                    MoveConstruct(void* Destination, void* Source) { ::new (Destination) T(std::move(*(T*)Source)); }
+    static void CopyConstruct(void* Destination, const void* Source) { MemPlacementNew<T>(Destination, *(const T*)Source); }
+    static void MoveConstruct(void* Destination, void* Source) { MemPlacementNew<T>(Destination, std::move(*(T*)Source)); }
     static constexpr TypeLifecycle Get()
     {
         return { .pConstruct = Construct, .pDestroy = Destroy, .pCopyConstruct = CopyConstruct, .pMoveConstruct = MoveConstruct };
@@ -25,7 +25,7 @@ struct ComponentLifecycle
 template<>
 void ComponentLifecycle<Matrix4>::Construct(void* Destination)
 {
-    ::new (Destination) Matrix4(Matrix4::identity());
+    MemPlacementNew<Matrix4>(Destination, Matrix4::identity());
 }
 
 static uint32_t    OverrideCount(const void* ArrayPointer) { return ((const Array<MaterialOverride>*)ArrayPointer)->Size(); }

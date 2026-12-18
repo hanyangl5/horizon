@@ -603,20 +603,20 @@ void MemDeallocateInternal(void* ptr, const char* f, int l, const char* sf)
 
 #else // defined(ENABLE_MEMORY_TRACKING)
 
+void InitOzzAllocator(void);
+void ExitOzzAllocator(void);
+
 bool InitMemoryAlloc(const char* appName)
 {
     UNREF_PARAM(appName);
 #if defined(ENABLE_TRACY_MEMORY)
     memoryTrackingReset();
 #endif
-    // No op but this is where you would initialize your memory allocator and bookkeeping data in a real world scenario
+    InitOzzAllocator();
     return true;
 }
 
-void ExitMemoryAlloc(void)
-{
-    // Return all allocated memory to the OS. Analyze memory usage, dump memory leaks, ...
-}
+void ExitMemoryAlloc(void) { ExitOzzAllocator(); }
 
 void* TrackedMalloc(size_t Size)
 {

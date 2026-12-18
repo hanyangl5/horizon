@@ -4,6 +4,8 @@
 #include "Core/ILog.h"
 #include "Core/ISpan.h"
 
+#define IMEMORY_FROM_HEADER
+#include "Core/IMemory.h"
 #include <ThirdParty/stb/stb_ds.h>
 
 namespace hz
@@ -20,7 +22,7 @@ public:
         Reserve(values.Count);
         for (uint32_t i = 0; i < values.Count; ++i)
         {
-            ::new ((void*)(Data + i)) T(values.Data[i]);
+            MemPlacementNew<T>(Data + i, values.Data[i]);
         }
         stbds_arrsetlen(Data, values.Count);
     }
@@ -101,7 +103,7 @@ public:
         Reserve(Count);
         for (uint32_t i = oldCount; i < Count; ++i)
         {
-            ::new ((void*)(Data + i)) T{};
+            MemPlacementNew<T>(Data + i);
         }
         stbds_arrsetlen(Data, Count);
     }
@@ -117,7 +119,7 @@ public:
             relocate(Data + Count, value);
         }
         else
-            ::new ((void*)(Data + Count)) T(std::forward<Args>(args)...);
+            MemPlacementNew<T>(Data + Count, std::forward<Args>(args)...);
         stbds_arrsetlen(Data, Count + 1);
         return Data[Count];
     }
@@ -144,9 +146,9 @@ private:
     static void relocate(T* pDestination, T& source)
     {
         if constexpr (__is_constructible(T, T &&))
-            ::new ((void*)pDestination) T(std::move(source));
+            MemPlacementNew<T>(pDestination, std::move(source));
         else
-            ::new ((void*)pDestination) T(source);
+            MemPlacementNew<T>(pDestination, source);
     }
     void DestroyFrom(uint32_t first)
     {

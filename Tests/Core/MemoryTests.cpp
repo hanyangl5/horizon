@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <stdint.h>
+#include <ozz/base/memory/allocator.h>
 
 #define IMEMORY_FROM_HEADER
 #include "Core/IMemory.h"
@@ -22,6 +23,30 @@ struct LifetimeProbe
 int LifetimeProbe::ctorCount = 0;
 int LifetimeProbe::dtorCount = 0;
 } // namespace
+
+TEST(CoreMemoryTest, OzzUsesAlignedCoreAllocationsUntilShutdown)
+{
+    ozz::memory::Allocator* previous = ozz::memory::default_allocator();
+    for (int cycle = 0; cycle < 2; ++cycle)
+    {
+        ASSERT_TRUE(InitMemoryAlloc(nullptr));
+        ozz::memory::Allocator* allocator = ozz::memory::default_allocator();
+        EXPECT_NE(allocator, previous);
+        const MemoryTrackingStats before = GetMemoryTrackingStats();
+        void*                     data = allocator->Allocate(257, 64);
+        EXPECT_NE(data, nullptr);
+        EXPECT_EQ((uintptr_t)data % 64, 0u);
+        if (before.TrackingEnabled)
+        {
+            EXPECT_EQ(GetMemoryTrackingStats().LiveRequestedBytes, before.LiveRequestedBytes + 257);
+        }
+        allocator->Deallocate(data);
+        allocator->Deallocate(nullptr);
+        EXPECT_EQ(GetMemoryTrackingStats().LiveAllocationCount, before.LiveAllocationCount);
+        ExitMemoryAlloc();
+        EXPECT_EQ(ozz::memory::default_allocator(), previous);
+    }
+}
 
 // Verifies aligned, zero-initialized, and resized allocations through the core memory helpers.
 TEST(CoreMemoryTest, AllocationHelpersAllocateAlignedZeroedAndResizableMemory)

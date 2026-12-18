@@ -25,8 +25,9 @@ FrameGraphData::~FrameGraphData()
 void* FrameGraphData::Allocate(uint32_t Size)
 {
     constexpr uint32_t PageSize = FrameGraphPass::MaxBlockSize;
+    constexpr uint32_t Alignment = FrameGraphPass::BlockAlignment;
     ASSERT(Size <= PageSize && !Compiled && !Finished);
-    Size = (Size + 15u) & ~15u;
+    Size = (Size + Alignment - 1u) & ~(Alignment - 1u);
     if (Used + Size > PageSize)
     {
         ++Page;
@@ -34,7 +35,7 @@ void* FrameGraphData::Allocate(uint32_t Size)
     }
     if (Page == Pages.Size())
     {
-        Pages.PushBack(MemAllocateAligned(16, PageSize));
+        Pages.PushBack(MemAllocateAligned(Alignment, PageSize));
     }
     void* Storage = (uint8_t*)Pages[Page] + Used;
     Used += Size;

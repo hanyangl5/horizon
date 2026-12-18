@@ -134,10 +134,7 @@ double getAverageGpuTime(struct GpuProfiler* pGpuProfiler, struct GpuTimer* pGpu
 
 void addGpuProfiler(Renderer* pRenderer, Queue* pQueue, GpuProfiler** ppGpuProfiler, const char* Name)
 {
-    GpuProfiler* pGpuProfiler = (GpuProfiler*)MemCallocate(1, sizeof(*pGpuProfiler));
-    ASSERT(pGpuProfiler);
-
-    MemPlacementNew<GpuProfiler>(pGpuProfiler);
+    GpuProfiler* pGpuProfiler = MemNew(GpuProfiler);
     pGpuProfiler->pRenderer = pRenderer;
     strncpy(pGpuProfiler->groupName, Name, sizeof pGpuProfiler->groupName - 1);
     pGpuProfiler->groupName[sizeof pGpuProfiler->groupName - 1] = 0;
@@ -172,7 +169,7 @@ void removeGpuProfiler(struct GpuProfiler* pGpuProfiler)
     exitGpuProfilerBackend(pGpuProfiler);
 
     MemDeallocate(pGpuProfiler->pGpuTimerPool);
-    MemDeallocate(pGpuProfiler);
+    MemDelete(pGpuProfiler);
 }
 
 ProfileToken cmdBeginGpuTimestampQuery(Cmd* pCmd, struct GpuProfiler* pGpuProfiler, const char* Name, bool addMarker = true,
@@ -259,12 +256,7 @@ void cmdEndGpuTimestampQuery(Cmd* pCmd, struct GpuProfiler* pGpuProfiler, bool i
     pGpuProfiler->pCurrentNode = pGpuProfiler->pCurrentNode->pParent;
 }
 
-void initGpuProfilers()
-{
-    gGpuProfilerContainer = (GpuProfilerContainer*)MemCallocate(1, sizeof(*gGpuProfilerContainer));
-    ASSERT(gGpuProfilerContainer);
-    MemPlacementNew<GpuProfilerContainer>(gGpuProfilerContainer);
-}
+void initGpuProfilers() { gGpuProfilerContainer = MemNew(GpuProfilerContainer); }
 
 void exitGpuProfilers()
 {
@@ -280,7 +272,7 @@ void exitGpuProfilers()
         }
     }
 
-    MemDeallocate(gGpuProfilerContainer);
+    MemDelete(gGpuProfilerContainer);
     gGpuProfilerContainer = NULL;
 }
 

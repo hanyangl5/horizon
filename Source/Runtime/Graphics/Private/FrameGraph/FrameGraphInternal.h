@@ -121,7 +121,8 @@ struct FrameGraphData
     template<typename T>
     T& New()
     {
-        return *::new (Allocate(sizeof(T))) T{};
+        static_assert(FrameGraphPass::CanStore<T>);
+        return *MemPlacementNew<T>(Allocate(sizeof(T)));
     }
     uint32_t                  Import(const GPUBuffer& Buffer, bool Output);
     uint32_t                  Import(const GPUTexture& Texture, bool Output);
