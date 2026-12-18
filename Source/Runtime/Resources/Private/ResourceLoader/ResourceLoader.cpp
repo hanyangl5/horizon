@@ -3515,6 +3515,7 @@
 
 //#include "../../Utilities/Math/ShaderUtilities.h" // Packing functions
 
+#include "ShaderBinary.h"
 #include "TextureContainers.h"
 
 #include "Core/IMemory.h"
@@ -3571,37 +3572,7 @@ enum
 
 extern PlatformParameters gPlatformParameters;
 
-struct ShaderByteCodeBuffer
-{
-    // Make sure we don't stack overflow
-    static FORGE_CONSTEXPR const uint32_t kStackSize = 128u * TF_KB;
-
-    // Stack memory, no need to deallocate it. Used first, if a shader is too big we allocate heap memory
-    void*    pStackMemory;
-    uint32_t stackUsed;
-};
-
 const char* getShaderPlatformName();
-
-struct FSLDerivative
-{
-    uint64_t Hash, offset, Size;
-};
-
-struct FSLMetadata
-{
-    uint32_t useMultiView;
-    uint32_t icbCompatible;
-    uint32_t numThreadsPerGroup[4];
-    uint32_t outputRenderTargetTypesMask;
-};
-
-struct FSLHeader
-{
-    char        magic[4];
-    uint32_t    derivativeCount;
-    FSLMetadata metadata;
-};
 
 /************************************************************************/
 // Material Loading
@@ -4098,59 +4069,9 @@ static uint32_t util_get_texture_subresource_alignment(Renderer* pRenderer, hz::
     return round_up(alignment, util_get_texture_row_alignment(pRenderer));
 }
 
-static void* alignMemory(void* ptr, uint64_t alignment)
-{
-    uintptr_t offset = alignment - ((uintptr_t)ptr % alignment);
-    if (offset != 0)
-        ptr = (char*)ptr + offset;
-    return ptr;
-}
-
-static void* allocShaderByteCode(ShaderByteCodeBuffer* pShaderByteCodeBuffer, uint32_t alignment, uint32_t Size, const char* filename)
-{
-    ASSERT(pShaderByteCodeBuffer && pShaderByteCodeBuffer->pStackMemory);
-    ASSERT(alignment > 0);
-
-    uint8_t* pBufferStart = (uint8_t*)pShaderByteCodeBuffer->pStackMemory + pShaderByteCodeBuffer->stackUsed;
-    uint8_t* pBufferAligned = (uint8_t*)alignMemory(pBufferStart, alignment);
-
-    void* pOutMemory = nullptr;
-    if (pBufferAligned + Size <= (uint8_t*)pShaderByteCodeBuffer->pStackMemory + pShaderByteCodeBuffer->kStackSize)
-    {
-        pShaderByteCodeBuffer->stackUsed += (uint32_t)((pBufferAligned + Size) - pBufferStart);
-        pOutMemory = pBufferAligned;
-    }
-    else
-    {
-        LOGF(Info, "Loading shader bytecode in heap memory (%s - %u bytes) (Stack total size: %u, Free size: %u)", filename,
-             (uint32_t)(Size + alignment), pShaderByteCodeBuffer->kStackSize,
-             pShaderByteCodeBuffer->kStackSize - pShaderByteCodeBuffer->stackUsed);
-        pOutMemory = MemAllocateAligned(alignment, Size);
-    }
-
-    ASSERT(((uintptr_t)pOutMemory % alignment) == 0);
-    return pOutMemory;
-}
-
-static void freeShaderByteCode(ShaderByteCodeBuffer* pShaderByteCodeBuffer, BinaryShaderDesc* pBinaryShaderDesc)
-{
-    ASSERT(pShaderByteCodeBuffer && pBinaryShaderDesc);
-
-    // Free bytecode if it's not allocated on the buffer
-#define FREE_BYTECODE_IF_ON_HEAP(stage)                                                                     \
-    if (pShaderByteCodeBuffer->pStackMemory > stage.pByteCode ||                                            \
-        ((char*)pShaderByteCodeBuffer->pStackMemory + pShaderByteCodeBuffer->kStackSize) < stage.pByteCode) \
-    MemDeallocate(stage.pByteCode)
-
-    FREE_BYTECODE_IF_ON_HEAP(pBinaryShaderDesc->vert);
-    FREE_BYTECODE_IF_ON_HEAP(pBinaryShaderDesc->frag);
-    FREE_BYTECODE_IF_ON_HEAP(pBinaryShaderDesc->geom);
-    FREE_BYTECODE_IF_ON_HEAP(pBinaryShaderDesc->hull);
-    FREE_BYTECODE_IF_ON_HEAP(pBinaryShaderDesc->domain);
-    FREE_BYTECODE_IF_ON_HEAP(pBinaryShaderDesc->comp);
-
-#undef FREE_BYTECODE_IF_ON_HEAP
-}
+#ifdef ENABLE_FORGE_MATERIALS
+static void* alignMemory(void* ptr, uint64_t alignment) { return (void*)round_up_64((uintptr_t)ptr, alignment); }
+#endif
 
 /************************************************************************/
 // Internal Functions
@@ -6193,7 +6114,7 @@ uint32_t addMaterial(const char* pMaterialFileName, Material** pOutMaterial, Syn
     MaterialLibrary* pLib = pMaterialLibrary;
     ASSERT(pLib);
 
-    char materialFileStackBuffer[ShaderByteCodeBuffer::kStackSize];
+    char materialFileStackBuffer[ShaderByteCodeBuffer::StackSize];
 
     char*      materialFileBuffer = NULL;
     uint64_t   fileSize = 0;
@@ -6233,10 +6154,6 @@ uint32_t addMaterial(const char* pMaterialFileName, Material** pOutMaterial, Syn
     // Load all resources
     // (this step could be delayed in time, by extending the API we could allow the user to only Load specific MaterialSets)
 
-    ShaderByteCodeBuffer shaderByteCodeBuffer = {};
-    char                 bytecodeStack[ShaderByteCodeBuffer::kStackSize] = {};
-    shaderByteCodeBuffer.pStackMemory = bytecodeStack;
-
     SyncToken token = {};
 
     for (uint32_t i = 0; i < pMaterialDesc->materialCount; ++i)
@@ -6261,10 +6178,10 @@ uint32_t addMaterial(const char* pMaterialFileName, Material** pOutMaterial, Syn
 
             Shader** ppOutShader = &pLib->ppMaterialShaders[shaderIndex];
 
-            BinaryShaderDesc shaderDesc = {};
+            BinaryShaderDesc     shaderDesc = {};
+            ShaderByteCodeBuffer shaderByteCodeBuffer;
             materialLoadBinaryShader(pLib->pRenderer, pMaterialDesc, pShaderSet, &shaderDesc, &shaderByteCodeBuffer);
             addShaderBinary(pLib->pRenderer, &shaderDesc, ppOutShader);
-            freeShaderByteCode(&shaderByteCodeBuffer, &shaderDesc);
         }
 
         pLib->pMaterialShaderRefCount[shaderIndex]++;
@@ -7214,67 +7131,26 @@ static bool load_shader_stage_byte_code(Renderer* pRenderer, const char* name, S
     // NOTE: On some platforms, we might not be allowed to write in the `DirectoryShaderBinaries` directory.
     // If we want to Load re-compiled binaries, then they must be cached elsewhere and queried here.
 
-    const bool result = OpenStreamFromPath(DirectoryShaderBinaries, binaryShaderPath, FileModeRead, &binaryFileStream);
-    ASSERT(result);
-    if (!result)
-        return result;
-
-    ssize_t Size = GetStreamFileSize(&binaryFileStream);
-    ASSERT(Size > 0);
-
-    FSLHeader header = {};
-    if (sizeof(FSLHeader) != ReadFromStream(&binaryFileStream, (void*)&header, sizeof(FSLHeader)))
+    if (!OpenStreamFromPath(DirectoryShaderBinaries, binaryShaderPath, FileModeRead, &binaryFileStream))
     {
-        ASSERT(false);
+        LOGF(Error, "Failed to open shader '%s'", binaryShaderPath);
+        return false;
     }
 
-    if (strncmp("@FSL", header.magic, 4) != 0)
+    uint32_t Size = 0;
+    bool     Loaded = SeekShaderByteCode(binaryFileStream, Size, pOutMetadata);
+    if (Loaded)
     {
-        // Shader was not compiled using FSL script
-        SeekStream(&binaryFileStream, SBO_START_OF_FILE, 0);
-        pOut->pByteCode = allocShaderByteCode(pShaderByteCodeBuffer, 256, (uint32_t)Size, binaryShaderPath);
-        pOut->byteCodeSize = (uint32_t)Size;
-        ReadFromStream(&binaryFileStream, (void*)pOut->pByteCode, Size);
+        pOut->pByteCode = pShaderByteCodeBuffer->Allocate(Size);
+        pOut->byteCodeSize = Size;
+        Loaded = pOut->pByteCode && ReadFromStream(&binaryFileStream, pOut->pByteCode, Size) == Size;
     }
-    else
-    {
-        ASSERT(strncmp("@FSL", header.magic, 4) == 0);
-        const size_t   derivativesSize = sizeof(FSLDerivative) * header.derivativeCount;
-        FSLDerivative* pDerivatives = (FSLDerivative*)alloca(derivativesSize);
-        if (derivativesSize != ReadFromStream(&binaryFileStream, (void*)pDerivatives, derivativesSize))
-        {
-            ASSERT(false);
-        }
-
-        if (pOutMetadata)
-            *pOutMetadata = header.metadata;
-
-        for (uint32_t i = 0; i < header.derivativeCount; ++i)
-        {
-            if (header.derivativeCount == 1 || pDerivatives[i].Hash == 0)
-            {
-                if (!SeekStream(&binaryFileStream, SBO_START_OF_FILE, pDerivatives[i].offset))
-                {
-                    LOGF(Error, "Failed to read file '%s'", binaryShaderPath);
-                    break;
-                }
-
-                Size = pDerivatives[i].Size;
-                pOut->pByteCode = allocShaderByteCode(pShaderByteCodeBuffer, 256, (uint32_t)Size, binaryShaderPath);
-                pOut->byteCodeSize = (uint32_t)pDerivatives[i].Size;
-                if (ReadFromStream(&binaryFileStream, (void*)pOut->pByteCode, Size) != (size_t)Size)
-                {
-                    LOGF(Error, "Failed to read file '%s'", binaryShaderPath);
-                }
-                break;
-            }
-        }
-
-        ASSERT(pOut->pByteCode);
-    }
-
     CloseStream(&binaryFileStream);
-    return true;
+    if (!Loaded)
+    {
+        LOGF(Error, "Invalid or incomplete shader bytecode in '%s'", binaryShaderPath);
+    }
+    return Loaded;
 }
 
 const char* getShaderPlatformName()
@@ -7283,44 +7159,35 @@ const char* getShaderPlatformName()
     return "DIRECT3D12";
 }
 
-static bool find_shader_stage(const char* extension, BinaryShaderDesc* pBinaryDesc, BinaryShaderStageDesc** pOutStage, ShaderStage* pStage)
+static ShaderStage ShaderStageFromFileName(const char* FileName)
 {
-    if (stricmp(extension, "vert") == 0)
+    char Extension[FS_MAX_PATH];
+    GetPathExtension(FileName, Extension);
+    if (!stricmp(Extension, "vert"))
     {
-        *pOutStage = &pBinaryDesc->vert;
-        *pStage = SHADER_STAGE_VERT;
+        return SHADER_STAGE_VERT;
     }
-    else if (stricmp(extension, "frag") == 0)
+    if (!stricmp(Extension, "frag"))
     {
-        *pOutStage = &pBinaryDesc->frag;
-        *pStage = SHADER_STAGE_FRAG;
+        return SHADER_STAGE_FRAG;
     }
-    else if (stricmp(extension, "tesc") == 0)
+    if (!stricmp(Extension, "tesc"))
     {
-        *pOutStage = &pBinaryDesc->hull;
-        *pStage = SHADER_STAGE_HULL;
+        return SHADER_STAGE_HULL;
     }
-    else if (stricmp(extension, "tese") == 0)
+    if (!stricmp(Extension, "tese"))
     {
-        *pOutStage = &pBinaryDesc->domain;
-        *pStage = SHADER_STAGE_DOMN;
+        return SHADER_STAGE_DOMN;
     }
-    else if (stricmp(extension, "geom") == 0)
+    if (!stricmp(Extension, "geom"))
     {
-        *pOutStage = &pBinaryDesc->geom;
-        *pStage = SHADER_STAGE_GEOM;
+        return SHADER_STAGE_GEOM;
     }
-    else if (stricmp(extension, "comp") == 0)
+    if (!stricmp(Extension, "comp"))
     {
-        *pOutStage = &pBinaryDesc->comp;
-        *pStage = SHADER_STAGE_COMP;
+        return SHADER_STAGE_COMP;
     }
-    else
-    {
-        return false;
-    }
-
-    return true;
+    return SHADER_STAGE_NONE;
 }
 
 static BinaryShaderStageDesc* get_shader_stage_desc(BinaryShaderDesc* pBinaryDesc, ShaderStage stage)
@@ -7344,138 +7211,59 @@ static BinaryShaderStageDesc* get_shader_stage_desc(BinaryShaderDesc* pBinaryDes
     }
 }
 
-void addShader(Renderer* pRenderer, const ShaderLoadDesc* pDesc, Shader** ppShader)
+static void LoadBinaryShader(Renderer* RendererValue, const ShaderLoadDesc& Desc, Shader** Output, bool InferStage)
 {
-    BinaryShaderDesc binaryDesc = {};
-
-    alignas(256) uint8_t bytecodeStack[ShaderByteCodeBuffer::kStackSize];
-    ShaderByteCodeBuffer shaderByteCodeBuffer = { .pStackMemory = bytecodeStack };
-
-    ShaderStage stages = SHADER_STAGE_NONE;
-    for (uint32_t i = 0; i < SHADER_STAGE_COUNT; ++i)
+    *Output = nullptr;
+    BinaryShaderDesc     Binary = {};
+    ShaderByteCodeBuffer ByteCode;
+    for (const ShaderStageLoadDesc& Input : Desc.stages)
     {
-        if (pDesc->stages[i].pFileName && pDesc->stages[i].pFileName[0] != 0)
+        if (!Input.pFileName || !Input.pFileName[0])
         {
-            ShaderStage            stage;
-            BinaryShaderStageDesc* pStage = nullptr;
-            char                   ext[FS_MAX_PATH] = { 0 };
-            GetPathExtension(pDesc->stages[i].pFileName, ext);
-            if (find_shader_stage(ext, &binaryDesc, &pStage, &stage))
-                stages |= stage;
-        }
-    }
-    for (uint32_t i = 0; i < SHADER_STAGE_COUNT; ++i)
-    {
-        const char* fileName = pDesc->stages[i].pFileName;
-        if (!fileName || !*fileName)
             continue;
-
-        ShaderStage            stage;
-        BinaryShaderStageDesc* pStage = nullptr;
-        {
-            char ext[FS_MAX_PATH];
-            GetPathExtension(fileName, ext);
-            if (!find_shader_stage(ext, &binaryDesc, &pStage, &stage))
-                continue;
         }
 
-        FSLMetadata metadata = {};
-        if (!load_shader_stage_byte_code(pRenderer, fileName, stage, pStage, &shaderByteCodeBuffer, &metadata))
+        const ShaderStage      Stage = InferStage ? ShaderStageFromFileName(Input.pFileName) : Input.stage;
+        BinaryShaderStageDesc* Target = get_shader_stage_desc(&Binary, Stage);
+        if (!Target)
         {
-            freeShaderByteCode(&shaderByteCodeBuffer, &binaryDesc);
+            continue;
+        }
+
+        FSLMetadata Metadata = {};
+        if (!load_shader_stage_byte_code(RendererValue, Input.pFileName, Stage, Target, &ByteCode, &Metadata))
+        {
             return;
         }
 
-        binaryDesc.stages |= stage;
-        pStage->Name = fileName;
+        Binary.stages |= Stage;
+        Target->Name = Input.pFileName;
+        Target->pEntryPoint = Input.pEntryPointName ? Input.pEntryPointName : "main";
 #if defined(QUEST_VR)
-        binaryDesc.isMultiviewVR |= metadata.useMultiView;
+        Binary.isMultiviewVR |= Metadata.useMultiView;
 #endif
-        if (pDesc->stages[i].pEntryPointName)
-            pStage->pEntryPoint = pDesc->stages[i].pEntryPointName;
-        else
-            pStage->pEntryPoint = "main";
     }
 
-    binaryDesc.constantCount = pDesc->constantCount;
-    binaryDesc.pConstants = pDesc->pConstants;
-
-    addShaderBinary(pRenderer, &binaryDesc, ppShader);
-    freeShaderByteCode(&shaderByteCodeBuffer, &binaryDesc);
-
-    Shader* pShader = *ppShader;
-
-    if (SHADER_STAGE_COMP == binaryDesc.stages)
+    if (Binary.stages == SHADER_STAGE_NONE)
     {
-        pShader->numThreadsPerGroup[0] = pShader->pReflection->stageReflections[0].numThreadsPerGroup[0];
-        pShader->numThreadsPerGroup[1] = pShader->pReflection->stageReflections[0].numThreadsPerGroup[1];
-        pShader->numThreadsPerGroup[2] = pShader->pReflection->stageReflections[0].numThreadsPerGroup[2];
+        return;
+    }
+
+    Binary.constantCount = Desc.constantCount;
+    Binary.pConstants = Desc.pConstants;
+    addShaderBinary(RendererValue, &Binary, Output);
+    if (*Output && Binary.stages == SHADER_STAGE_COMP)
+    {
+        Shader& Result = **Output;
+        memcpy(Result.numThreadsPerGroup, Result.pReflection->stageReflections[0].numThreadsPerGroup, sizeof(Result.numThreadsPerGroup));
     }
 }
 
+void addShader(Renderer* pRenderer, const ShaderLoadDesc* pDesc, Shader** ppShader) { LoadBinaryShader(pRenderer, *pDesc, ppShader, true); }
+
 void addShaderSrc(Renderer* pRenderer, const ShaderLoadDesc* pDesc, Shader** ppShader)
 {
-    BinaryShaderDesc binaryDesc = {};
-
-    alignas(256) uint8_t bytecodeStack[ShaderByteCodeBuffer::kStackSize];
-    ShaderByteCodeBuffer shaderByteCodeBuffer = { .pStackMemory = bytecodeStack };
-
-    ShaderStage stages = SHADER_STAGE_NONE;
-    for (uint32_t i = 0; i < SHADER_STAGE_COUNT; ++i)
-    {
-        if (pDesc->stages[i].pFileName && pDesc->stages[i].pFileName[0] != 0)
-        {
-            // ShaderStage            stage;
-            // BinaryShaderStageDesc* pStage = NULL;
-            // char                   ext[FS_MAX_PATH] = { 0 };
-            // GetPathExtension(pDesc->stages[i].pFileName, ext);
-            // if (find_shader_stage(ext, &binaryDesc, &pStage, &stage))
-            stages |= pDesc->stages[i].stage;
-        }
-    }
-    for (uint32_t i = 0; i < SHADER_STAGE_COUNT; ++i)
-    {
-        const char* fileName = pDesc->stages[i].pFileName;
-        if (!fileName || !*fileName)
-            continue;
-
-        ShaderStage            stage = pDesc->stages[i].stage;
-        BinaryShaderStageDesc* pStage = get_shader_stage_desc(&binaryDesc, stage);
-
-        if (stage == ShaderStage::SHADER_STAGE_NONE || !pStage)
-        {
-            continue;
-        }
-
-        FSLMetadata metadata = {};
-        if (!load_shader_stage_byte_code(pRenderer, fileName, stage, pStage, &shaderByteCodeBuffer, &metadata))
-        {
-            freeShaderByteCode(&shaderByteCodeBuffer, &binaryDesc);
-            return;
-        }
-
-        binaryDesc.stages |= stage;
-        pStage->Name = fileName;
-        if (pDesc->stages[i].pEntryPointName)
-            pStage->pEntryPoint = pDesc->stages[i].pEntryPointName;
-        else
-            pStage->pEntryPoint = "main";
-    }
-
-    binaryDesc.constantCount = pDesc->constantCount;
-    binaryDesc.pConstants = pDesc->pConstants;
-
-    addShaderBinary(pRenderer, &binaryDesc, ppShader);
-    freeShaderByteCode(&shaderByteCodeBuffer, &binaryDesc);
-
-    Shader* pShader = *ppShader;
-
-    if (SHADER_STAGE_COMP == binaryDesc.stages)
-    {
-        pShader->numThreadsPerGroup[0] = pShader->pReflection->stageReflections[0].numThreadsPerGroup[0];
-        pShader->numThreadsPerGroup[1] = pShader->pReflection->stageReflections[0].numThreadsPerGroup[1];
-        pShader->numThreadsPerGroup[2] = pShader->pReflection->stageReflections[0].numThreadsPerGroup[2];
-    }
+    LoadBinaryShader(pRenderer, *pDesc, ppShader, false);
 }
 
 /************************************************************************/

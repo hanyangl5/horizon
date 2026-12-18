@@ -1,4 +1,5 @@
 set(HORIZON_RESOURCES_TEST_SOURCES
+    ${HORIZON_TEST_SOURCE_DIR}/Resources/ShaderBinaryTests.cpp
     ${HORIZON_TEST_SOURCE_DIR}/Resources/TextureContainersTests.cpp
 )
 
